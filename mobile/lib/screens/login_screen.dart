@@ -36,12 +36,12 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
+      final appState = context.read<AppState>();
       final url = _serverUrl.text.trim();
-      final currentUrl = context.read<AppState>().api.baseUrl;
-      if (url.isNotEmpty && url != currentUrl) {
-        await context.read<AppState>().api.saveBaseUrl(url);
+      if (url.isNotEmpty && url != appState.api.baseUrl) {
+        await appState.api.saveBaseUrl(url);
       }
-      await context.read<AppState>().login(_identifier.text.trim(), _password.text);
+      await appState.login(_identifier.text.trim(), _password.text);
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
