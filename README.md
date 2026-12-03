@@ -1,3 +1,24 @@
+# Dukan Sathi AI
+
+AI-powered Business Operating System for Indian small businesses:
+NestJS + PostgreSQL backend, Flutter mobile app, and a Next.js admin panel.
+
+## Parts of this repo
+
+| Directory | What |
+|---|---|
+| `/` (root) | NestJS backend (`api/v1`) |
+| `mobile/` | Flutter app (Android/iOS) - see [mobile/README.md](mobile/README.md) |
+| `admin-panel/` | Next.js super-admin panel |
+
+## Mobile app (ready)
+
+- `flutter analyze`: 0 issues
+- Release APK is built automatically by GitHub Actions on every push/PR
+  (Actions tab -> latest run -> artifact `dukan-sathi-apk`)
+
+---
+
 # Dukan Sathi AI - Backend
 
 NestJS + PostgreSQL (Prisma) backend for the Dukan Sathi AI Business Operating System.
