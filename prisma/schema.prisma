@@ -1,0 +1,660 @@
+// Dukan Sathi AI - Multi-tenant schema
+// Every business-scoped row carries businessId; queries MUST be scoped by it.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Identity & tenancy
+// ---------------------------------------------------------------------------
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  DELETED
+}
+
+model User {
+  id            String     @id @default(cuid())
+  firebaseUid   String?    @unique
+  phone         String?    @unique
+  email         String?    @unique
+  passwordHash  String?
+  displayName   String?
+  status        UserStatus @default(ACTIVE)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  memberships  BusinessMember[]
+  aiConversations AiConversation[]
+  aiActions    AiAction[]
+  auditLogs    AuditLog[]
+  subscriptions Subscription[]
+
+  @@map("users")
+}
+
+enum BusinessMemberRole {
+  OWNER
+  MANAGER
+  ACCOUNTANT
+  CASHIER
+  STAFF
+}
+
+model Business {
+  id           String   @id @default(cuid())
+  name         String
+  ownerUserId  String
+  businessType String   @default("GENERAL") // GENERAL | HOTEL_RESTAURANT | KIRANA | ...
+  gstin        String?
+  address      String?
+  stateCode    String? // for GST
+  currency     String   @default("INR")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  members       BusinessMember[]
+  settings      BusinessSetting?
+  categories    Category[]
+  products      Product[]
+  customers     Customer[]
+  suppliers     Supplier[]
+  sales         Sale[]
+  purchases     Purchase[]
+  expenses      Expense[]
+  payments      Payment[]
+  staff         Staff[]
+  attendance    Attendance[]
+  salaries      Salary[]
+  stockMovements StockMovement[]
+  aiConversations AiConversation[]
+  aiActions     AiAction[]
+  auditLogs     AuditLog[]
+  subscriptions Subscription[]
+  inventorySnapshots InventorySnapshot[]
+  paymentRecords PaymentRecord[]
+  restaurantTables RestaurantTable[]
+
+  @@map("businesses")
+}
+
+model BusinessMember {
+  id         String             @id @default(cuid())
+  businessId String
+  userId     String
+  role       BusinessMemberRole @default(STAFF)
+  isActive   Boolean            @default(true)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@unique([businessId, userId])
+  @@index([userId])
+  @@map("business_members")
+}
+
+model BusinessSetting {
+  id                   String  @id @default(cuid())
+  businessId           String  @unique
+  invoicePrefix        String  @default("INV")
+  invoiceNextNumber    Int     @default(1)
+  defaultGstPercent    Decimal @default(0) @db.Decimal(5, 2)
+  lowStockAlerts       Boolean @default(true)
+  dailySummaryEnabled  Boolean @default(true)
+  language             String  @default("hi") // hi | mr | en
+  theme                String  @default("light")
+  extra                Json?
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@map("business_settings")
+}
+
+// ---------------------------------------------------------------------------
+// Catalog: categories, products, inventory
+// ---------------------------------------------------------------------------
+
+model Category {
+  id         String  @id @default(cuid())
+  businessId String
+  name       String
+  isActive   Boolean @default(true)
+
+  business Business  @relation(fields: [businessId], references: [id])
+  products Product[]
+
+  @@unique([businessId, name])
+  @@map("categories")
+}
+
+model Product {
+  id               String   @id @default(cuid())
+  businessId       String
+  categoryId       String?
+  name             String
+  sku              String?
+  barcode          String?
+  unit             String   @default("PCS")
+  purchasePrice    Decimal  @default(0) @db.Decimal(12, 2)
+  sellingPrice     Decimal  @default(0) @db.Decimal(12, 2)
+  taxPercent       Decimal  @default(0) @db.Decimal(5, 2)
+  stockQty         Decimal  @default(0) @db.Decimal(12, 3)
+  minStockLevel    Decimal  @default(0) @db.Decimal(12, 3)
+  isService        Boolean  @default(false)
+  trackInventory   Boolean  @default(true)
+  expiryDate       DateTime?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  business       Business        @relation(fields: [businessId], references: [id])
+  category       Category?       @relation(fields: [categoryId], references: [id])
+  saleItems      SaleItem[]
+  purchaseItems  PurchaseItem[]
+  stockMovements StockMovement[]
+
+  @@unique([businessId, sku])
+  @@index([businessId, name])
+  @@index([businessId, barcode])
+  @@map("products")
+}
+
+enum StockMovementType {
+  PURCHASE_IN
+  SALE_OUT
+  ADJUSTMENT
+  WASTAGE
+  RETURN_IN
+  RETURN_OUT
+  OPENING
+}
+
+model StockMovement {
+  id          String            @id @default(cuid())
+  businessId  String
+  productId   String
+  type        StockMovementType
+  quantity    Decimal           @db.Decimal(12, 3)
+  unitCost    Decimal           @default(0) @db.Decimal(12, 2)
+  referenceType String?
+  referenceId String?
+  note        String?
+  createdAt   DateTime          @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@index([businessId, productId, createdAt])
+  @@map("stock_movements")
+}
+
+// Inventory valuation snapshot (period end)
+model InventorySnapshot {
+  id           String   @id @default(cuid())
+  businessId   String
+  snapshotDate DateTime @db.Date
+  totalQty     Decimal  @db.Decimal(14, 3)
+  totalValue   Decimal  @db.Decimal(14, 2)
+  createdAt    DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@unique([businessId, snapshotDate])
+  @@map("inventory_snapshots")
+}
+
+// ---------------------------------------------------------------------------
+// Customers & suppliers
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id             String   @id @default(cuid())
+  businessId     String
+  name           String
+  mobile         String?
+  notes          String?
+  creditBalance  Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+  sales    Sale[]
+  payments Payment[]
+
+  @@unique([businessId, mobile])
+  @@index([businessId, name])
+  @@map("customers")
+}
+
+model Supplier {
+  id            String   @id @default(cuid())
+  businessId    String
+  name          String
+  mobile        String?
+  address       String?
+  gstin         String?
+  creditBalance Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  business  Business   @relation(fields: [businessId], references: [id])
+  purchases Purchase[]
+
+  @@index([businessId, name])
+  @@map("suppliers")
+}
+
+// ---------------------------------------------------------------------------
+// Sales (billing & POS)
+// ---------------------------------------------------------------------------
+
+enum SaleStatus {
+  COMPLETED
+  PARTIALLY_PAID
+  PENDING_PAYMENT
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  CARD
+  CREDIT
+}
+
+enum PaymentDirection {
+  IN
+  OUT
+}
+
+model Sale {
+  id            String     @id @default(cuid())
+  businessId    String
+  invoiceNumber String
+  customerId    String?
+  status        SaleStatus @default(COMPLETED)
+  subtotal      Decimal    @db.Decimal(12, 2)
+  discountTotal Decimal    @default(0) @db.Decimal(12, 2)
+  taxTotal      Decimal    @default(0) @db.Decimal(12, 2)
+  total         Decimal    @db.Decimal(12, 2)
+  costTotal     Decimal    @default(0) @db.Decimal(12, 2)
+  paidAmount    Decimal    @default(0) @db.Decimal(12, 2)
+  dueAmount     Decimal    @default(0) @db.Decimal(12, 2)
+  orderType     String     @default("COUNTER") // COUNTER | DINE_IN | TAKEAWAY | DELIVERY
+  tableId       String?
+  kotNumber     String?
+  note          String?
+  createdById   String
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  cancelledAt   DateTime?
+
+  business Business  @relation(fields: [businessId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+  items    SaleItem[]
+  payments Payment[]
+
+  @@unique([businessId, invoiceNumber])
+  @@index([businessId, createdAt])
+  @@index([businessId, customerId])
+  @@map("sales")
+}
+
+model SaleItem {
+  id           String  @id @default(cuid())
+  saleId       String
+  productId    String
+  productName  String
+  quantity     Decimal @db.Decimal(12, 3)
+  unitPrice    Decimal @db.Decimal(12, 2)
+  unitCost     Decimal @default(0) @db.Decimal(12, 2)
+  discount     Decimal @default(0) @db.Decimal(12, 2)
+  taxPercent   Decimal @default(0) @db.Decimal(5, 2)
+  lineTotal    Decimal @db.Decimal(12, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+  @@map("sale_items")
+}
+
+// ---------------------------------------------------------------------------
+// Purchases
+// ---------------------------------------------------------------------------
+
+enum PurchaseStatus {
+  COMPLETED
+  PARTIALLY_PAID
+  PENDING_PAYMENT
+  CANCELLED
+}
+
+model Purchase {
+  id            String         @id @default(cuid())
+  businessId    String
+  supplierId    String?
+  invoiceNumber String?
+  status        PurchaseStatus @default(COMPLETED)
+  total         Decimal        @db.Decimal(12, 2)
+  paidAmount    Decimal        @default(0) @db.Decimal(12, 2)
+  dueAmount     Decimal        @default(0) @db.Decimal(12, 2)
+  note          String?
+  createdById   String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  business Business      @relation(fields: [businessId], references: [id])
+  supplier Supplier?     @relation(fields: [supplierId], references: [id])
+  items    PurchaseItem[]
+  payments Payment[]
+
+  @@index([businessId, createdAt])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id            String  @id @default(cuid())
+  purchaseId    String
+  productId     String
+  productName   String
+  quantity      Decimal @db.Decimal(12, 3)
+  unitCost      Decimal @db.Decimal(12, 2)
+  lineTotal     Decimal @db.Decimal(12, 2)
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@index([purchaseId])
+  @@map("purchase_items")
+}
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+enum ExpenseCategory {
+  SHOP_RENT
+  ELECTRICITY
+  STAFF_SALARY
+  TRANSPORT
+  MAINTENANCE
+  RAW_MATERIAL
+  FOOD
+  MARKETING
+  INTERNET
+  OTHER
+}
+
+model Expense {
+  id          String          @id @default(cuid())
+  businessId  String
+  category    ExpenseCategory
+  amount      Decimal         @db.Decimal(12, 2)
+  description String?
+  paidVia     PaymentMethod   @default(CASH)
+  receiptUrl  String?
+  expenseDate DateTime        @db.Date
+  createdById String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@index([businessId, expenseDate])
+  @@map("expenses")
+}
+
+// ---------------------------------------------------------------------------
+// Payments (single ledger for IN/OUT across sales, purchases, dues)
+// ---------------------------------------------------------------------------
+
+model Payment {
+  id          String          @id @default(cuid())
+  businessId  String
+  direction   PaymentDirection
+  method      PaymentMethod
+  amount      Decimal         @db.Decimal(12, 2)
+  customerId  String?
+  saleId      String?
+  purchaseId  String?
+  staffId     String?
+  reference   String?
+  paidAt      DateTime        @default(now())
+  createdById String
+
+  business  Business  @relation(fields: [businessId], references: [id])
+  customer  Customer? @relation(fields: [customerId], references: [id])
+  sale      Sale?     @relation(fields: [saleId], references: [id])
+  purchase  Purchase? @relation(fields: [purchaseId], references: [id])
+  staff     Staff?    @relation(fields: [staffId], references: [id])
+
+  @@index([businessId, paidAt])
+  @@map("payments")
+}
+
+// ---------------------------------------------------------------------------
+// Staff, attendance, salaries
+// ---------------------------------------------------------------------------
+
+model Staff {
+  id           String   @id @default(cuid())
+  businessId   String
+  userId       String?
+  name         String
+  mobile       String?
+  designation  String?
+  monthlySalary Decimal @default(0) @db.Decimal(12, 2)
+  joiningDate  DateTime?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  business     Business     @relation(fields: [businessId], references: [id])
+  attendance   Attendance[]
+  salaries     Salary[]
+  payments     Payment[]
+
+  @@index([businessId])
+  @@map("staff")
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  LEAVE
+}
+
+model Attendance {
+  id       String           @id @default(cuid())
+  businessId String
+  staffId  String
+  date     DateTime         @db.Date
+  status   AttendanceStatus @default(PRESENT)
+  note     String?
+  createdAt DateTime        @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+  staff    Staff    @relation(fields: [staffId], references: [id])
+
+  @@unique([staffId, date])
+  @@map("attendance")
+}
+
+enum SalaryType {
+  SALARY_PAYMENT
+  ADVANCE
+}
+
+model Salary {
+  id         String     @id @default(cuid())
+  businessId String
+  staffId    String
+  type       SalaryType @default(SALARY_PAYMENT)
+  amount     Decimal    @db.Decimal(12, 2)
+  periodMonth DateTime? @db.Date
+  paidVia    PaymentMethod @default(CASH)
+  paidAt     DateTime   @default(now())
+  note       String?
+  createdById String
+
+  business Business @relation(fields: [businessId], references: [id])
+  staff    Staff    @relation(fields: [staffId], references: [id])
+
+  @@index([businessId, staffId])
+  @@map("salaries")
+}
+
+// ---------------------------------------------------------------------------
+// AI: conversations, controlled actions, audit
+// ---------------------------------------------------------------------------
+
+model AiConversation {
+  id         String   @id @default(cuid())
+  businessId String
+  userId     String
+  role       String // USER | ASSISTANT
+  content    String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([businessId, userId, createdAt])
+  @@map("ai_conversations")
+}
+
+model AiAction {
+  id          String   @id @default(cuid())
+  businessId  String
+  userId      String
+  toolName    String
+  arguments   Json
+  result      Json?
+  approved    Boolean  @default(false)
+  executedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@map("ai_actions")
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  CANCEL
+  LOGIN
+  AI_ACTION
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  businessId String?
+  userId     String?
+  action     AuditAction
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime    @default(now())
+
+  business Business? @relation(fields: [businessId], references: [id])
+  user     User?     @relation(fields: [userId], references: [id])
+
+  @@index([businessId, createdAt])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Subscriptions & billing
+// ---------------------------------------------------------------------------
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  PREMIUM_AI
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+model Subscription {
+  id          String             @id @default(cuid())
+  businessId  String
+  userId      String
+  plan        SubscriptionPlan   @default(FREE)
+  status      SubscriptionStatus @default(TRIALING)
+  amount      Decimal            @default(0) @db.Decimal(12, 2)
+  currency    String             @default("INR")
+  startsAt    DateTime
+  endsAt      DateTime?
+  razorpaySubscriptionId String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+  paymentRecords PaymentRecord[]
+
+  @@index([businessId])
+  @@map("subscriptions")
+}
+
+model PaymentRecord {
+  id            String   @id @default(cuid())
+  businessId    String
+  subscriptionId String?
+  razorpayOrderId    String?
+  razorpayPaymentId  String?
+  razorpaySignature  String?
+  amount        Decimal  @db.Decimal(12, 2)
+  currency      String   @default("INR")
+  status        String   @default("CREATED")
+  createdAt     DateTime @default(now())
+
+  business     Business      @relation(fields: [businessId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@index([businessId])
+  @@map("payment_records")
+}
+
+// Hotel/restaurant tables (Phase 3 groundwork)
+model RestaurantTable {
+  id         String  @id @default(cuid())
+  businessId String
+  name       String
+  capacity   Int     @default(4)
+  isActive   Boolean @default(true)
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@unique([businessId, name])
+  @@map("restaurant_tables")
+}
