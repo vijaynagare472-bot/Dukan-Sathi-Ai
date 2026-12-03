@@ -11,6 +11,9 @@ import { SalesModule } from './sales/sales.module';
 import { PurchasesModule } from './purchases/purchases.module';
 import { StaffModule } from './staff/staff.module';
 import { AiModule } from './ai/ai.module';
+import { RestaurantModule } from './restaurant/restaurant.module';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module';
+import { AdminModule } from './admin/admin.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -27,6 +30,9 @@ import { HealthController } from './health/health.controller';
     PurchasesModule,
     StaffModule,
     AiModule,
+    RestaurantModule,
+    SubscriptionsModule,
+    AdminModule,
   ],
   controllers: [HealthController],
 })

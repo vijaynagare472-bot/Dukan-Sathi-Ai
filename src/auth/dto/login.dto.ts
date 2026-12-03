@@ -8,3 +8,9 @@ export class LoginDto {
   @MinLength(8)
   password: string;
 }
+
+export class FirebaseLoginDto {
+  @IsString()
+  @MinLength(10)
+  idToken: string;
+}

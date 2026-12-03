@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
-import { Injectable, Module, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Module, NotFoundException } from '@nestjs/common';
 import { IsString, MinLength } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -8,6 +8,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
 import { AuditService } from '../common/audit/audit.service';
+import { GeminiService } from './gemini.service';
 
 export class ChatDto {
   @IsString()
@@ -24,10 +25,40 @@ type Tool = {
 
 @Injectable()
 export class AiService {
+  private static readonly PLAN_LIMITS: Record<string, number> = {
+    FREE: 20,
+    STARTER: 100,
+    PRO: 300,
+    PREMIUM_AI: 1000,
+    ENTERPRISE: 999999,
+  };
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly gemini: GeminiService,
   ) {}
+
+  private async checkUsageLimit(businessId: string) {
+    const subscription = await this.prisma.subscription.findFirst({
+      where: { businessId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+    });
+    const limit = AiService.PLAN_LIMITS[subscription?.plan ?? 'FREE'] ?? 20;
+    const now = new Date();
+    const used = await this.prisma.aiConversation.count({
+      where: {
+        businessId,
+        role: 'USER',
+        createdAt: { gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) },
+      },
+    });
+    if (used >= limit) {
+      throw new ForbiddenException(
+        `AI daily limit reached (${used}/${limit}). Upgrade your plan for more AI usage.`,
+      );
+    }
+  }
 
   private dayRange(offsetDays = 0) {
     const now = new Date();
@@ -140,6 +171,7 @@ export class AiService {
   }
 
   async chat(user: AuthenticatedUser, message: string) {
+    await this.checkUsageLimit(user.businessId);
     const tool = this.tools().find((t) => t.patterns.some((p) => p.test(message)));
 
     await this.prisma.aiConversation.create({
@@ -150,14 +182,22 @@ export class AiService {
     let reply: string;
     if (tool) {
       result = await tool.run(user.businessId);
-      reply = `${tool.name}: report generated`;
+      if (this.gemini.enabled) {
+        try {
+          reply = await this.gemini.answer(message, { [tool.name]: result });
+        } catch {
+          reply = `${tool.name}: report generated`;
+        }
+      } else {
+        reply = `${tool.name}: report generated`;
+      }
       await this.prisma.aiConversation.create({
         data: {
           businessId: user.businessId,
           userId: user.userId,
           role: 'ASSISTANT',
           content: reply,
-          metadata: { tool: tool.name },
+          metadata: { tool: tool.name, aiEngine: this.gemini.enabled ? 'gemini' : 'rule-based' },
         },
       });
       await this.audit.log({
@@ -274,7 +314,7 @@ export class AiController {
 
 @Module({
   controllers: [AiController],
-  providers: [AiService],
+  providers: [AiService, GeminiService],
   exports: [AiService],
 })
 export class AiModule {}

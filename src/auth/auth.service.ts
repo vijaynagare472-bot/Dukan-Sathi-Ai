@@ -5,6 +5,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { AuditService } from '../common/audit/audit.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { FirebaseService } from './firebase.service';
 
 @Injectable()
 export class AuthService {
@@ -12,6 +13,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
+    private readonly firebase: FirebaseService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -75,6 +77,48 @@ export class AuthService {
         role: membership?.role ?? null,
       }),
       user: { id: user.id, displayName: user.displayName, phone: user.phone },
+    };
+  }
+
+  async firebaseLogin(idToken: string) {
+    const decoded = await this.firebase.verifyIdToken(idToken);
+    let user = await this.prisma.user.findFirst({
+      where: { OR: [{ firebaseUid: decoded.uid }, ...(decoded.phone ? [{ phone: decoded.phone }] : [])] },
+    });
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          firebaseUid: decoded.uid,
+          phone: decoded.phone,
+          email: decoded.email,
+          displayName: decoded.name ?? decoded.phone ?? decoded.uid,
+        },
+      });
+    } else if (!user.firebaseUid) {
+      await this.prisma.user.update({ where: { id: user.id }, data: { firebaseUid: decoded.uid } });
+    }
+
+    let membership = await this.prisma.businessMember.findFirst({
+      where: { userId: user.id, isActive: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    await this.audit.log({
+      userId: user.id,
+      businessId: membership?.businessId,
+      action: 'LOGIN',
+      entityType: 'User',
+      entityId: user.id,
+    });
+
+    return {
+      accessToken: this.jwt.sign({
+        sub: user.id,
+        businessId: membership?.businessId ?? null,
+        role: membership?.role ?? null,
+      }),
+      user: { id: user.id, displayName: user.displayName, phone: user.phone },
+      hasBusiness: !!membership,
     };
   }
 }

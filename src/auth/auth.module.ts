@@ -5,6 +5,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { FirebaseService } from './firebase.service';
 import { AuditModule } from '../common/audit/audit.module';
 
 @Module({
@@ -20,7 +21,7 @@ import { AuditModule } from '../common/audit/audit.module';
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, FirebaseService],
   controllers: [AuthController],
   exports: [JwtModule],
 })

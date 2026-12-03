@@ -40,10 +40,19 @@ Health check: `GET /api/v1/health`
 | staff | create, attendance, salaries |
 | ai | `GET /ai/tools`, `POST /ai/chat`, propose/approve write actions |
 
+## Implemented modules
+
+- **Firebase Auth**: `POST /auth/firebase` with a Firebase ID token (phone OTP from the mobile app); falls back to password login
+- **Hotel/Restaurant**: `POST /restaurant/tables`, KOT create/open/close/cancel (`/restaurant/kots`), daily closing with food-cost % (`GET /restaurant/daily-closing?date=`)
+- **Gemini AI assistant**: set `GEMINI_API_KEY` and `/ai/chat` answers in Hindi using real database data through the controlled tool registry; without a key it falls back to the rule-based matcher
+- **AI usage limits per plan**: FREE 20/day, STARTER 100, PRO 300, PREMIUM_AI 1000
+- **Razorpay subscriptions**: `POST /subscriptions/checkout` (order creation), `POST /subscriptions/verify` (HMAC signature verification), `POST /webhooks/razorpay` (webhook signature verified against raw body)
+- **Admin APIs**: `GET /admin/overview`, `/admin/businesses`, `/admin/users`, `/admin/ai-usage`, `/admin/audit-logs` - protected by a `SuperAdminGuard` (user.isSuperAdmin)
+- **Admin panel**: `admin-panel/` Next.js app (`npm run dev` on port 3001, proxies `/api` to the backend)
+
 ## Next phases
 
-- Firebase Auth integration (phone OTP) alongside password auth
-- Hotel/Restaurant module (tables, KOT, menu)
-- Gemini-powered assistant on top of the controlled tool registry
-- Razorpay subscriptions + admin web panel
-- Redis-backed caching and rate limiting
+- Redis-backed caching, rate limiting, offline sync endpoints
+- Invoice PDF generation and WhatsApp sharing
+- Voice command entry and OCR invoice scanning
+- Multi-branch support and additional business categories

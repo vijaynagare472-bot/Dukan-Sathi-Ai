@@ -1,7 +1,7 @@
 import { Body, Controller, Post, Request, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
-import { LoginDto } from './dto/login.dto';
+import { LoginDto, FirebaseLoginDto } from './dto/login.dto';
 import { CreateBusinessDto } from './dto/create-business.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../common/authenticated-user';
@@ -13,6 +13,11 @@ export class AuthController {
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.auth.register(dto);
+  }
+
+  @Post('firebase')
+  firebaseLogin(@Body() dto: FirebaseLoginDto) {
+    return this.auth.firebaseLogin(dto.idToken);
   }
 
   @Post('login')

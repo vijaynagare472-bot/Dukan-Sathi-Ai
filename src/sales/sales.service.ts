@@ -16,7 +16,7 @@ export class SalesService {
     private readonly audit: AuditService,
   ) {}
 
-  private async nextInvoiceNumber(tx: Prisma.TransactionClient, businessId: string) {
+  async nextInvoiceNumber(tx: Prisma.TransactionClient, businessId: string) {
     const settings = await tx.businessSetting.findUnique({ where: { businessId } });
     if (!settings) throw new BadRequestException('Business settings missing');
     const number = `${settings.invoicePrefix}-${String(settings.invoiceNextNumber).padStart(6, '0')}`;
