@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "admin-panel", "mobile", "test", "**/*spec.ts"]
+}
