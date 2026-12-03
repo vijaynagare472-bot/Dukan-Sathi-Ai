@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,7 +12,8 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  static const String defaultBaseUrl = 'http://10.0.2.2:3000';
+  static String get defaultBaseUrl =>
+      kIsWeb ? 'http://localhost:3000' : 'http://10.0.2.2:3000';
   String baseUrl;
   String? _token;
 

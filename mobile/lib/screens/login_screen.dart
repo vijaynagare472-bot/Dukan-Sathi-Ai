@@ -12,8 +12,23 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _identifier = TextEditingController();
   final _password = TextEditingController();
+  late final TextEditingController _serverUrl;
   bool _loading = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _serverUrl = TextEditingController(text: context.read<AppState>().api.baseUrl);
+  }
+
+  @override
+  void dispose() {
+    _identifier.dispose();
+    _password.dispose();
+    _serverUrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _login() async {
     setState(() {
@@ -21,6 +36,11 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
+      final url = _serverUrl.text.trim();
+      final currentUrl = context.read<AppState>().api.baseUrl;
+      if (url.isNotEmpty && url != currentUrl) {
+        await context.read<AppState>().api.saveBaseUrl(url);
+      }
       await context.read<AppState>().login(_identifier.text.trim(), _password.text);
     } catch (e) {
       setState(() => _error = e.toString());
@@ -60,6 +80,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   controller: _password,
                   decoration: InputDecoration(labelText: state.t('password'), border: const OutlineInputBorder()),
                   obscureText: true,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _serverUrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Server URL',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.url,
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
