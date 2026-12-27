@@ -229,7 +229,9 @@ Resources:
                 Action:
                   - ssm:GetParametersByPath
                   - ssm:GetParameter
-                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/dukan-sathi/${EnvironmentName}/*'
+                Resource:
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/dukan-sathi/${EnvironmentName}'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/dukan-sathi/${EnvironmentName}/*'
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream

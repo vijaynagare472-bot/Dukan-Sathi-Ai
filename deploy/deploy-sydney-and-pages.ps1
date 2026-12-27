@@ -121,26 +121,32 @@ foreach ($kv in $Params.GetEnumerator()) {
 
 $InstanceId = aws ec2 describe-instances --region $Region --filters "Name=tag:Name,Values=dukan-sathi-prod-api" "Name=instance-state-name,Values=running" --query "Reservations[0].Instances[0].InstanceId" --output text
 Write-Host "Waiting for EC2 ($InstanceId) SSM agent & Docker build..."
+$ErrorActionPreference = 'Continue'
 for ($i = 0; $i -lt 45; $i++) {
-  $Ping = aws ssm describe-instance-information --region $Region --filters "Name=InstanceIds,Values=$InstanceId" --query "InstanceInformationList[0].PingStatus" --output text 2>$null
+  $Ping = aws ssm describe-instance-information --region $Region --filters "Key=InstanceIds,Values=$InstanceId" --query "InstanceInformationList[0].PingStatus" --output text 2>$null
   if ($Ping -eq 'Online') { break }
   Start-Sleep -Seconds 10
 }
 
 for ($i = 0; $i -lt 45; $i++) {
-  $CmdId = aws ssm send-command --region $Region --instance-ids $InstanceId --document-name "AWS-RunShellScript" --parameters 'commands=["test -f /opt/dukan-sathi/image_ready && echo READY || echo BUILDING"]' --query "Command.CommandId" --output text
-  Start-Sleep -Seconds 5
-  $Inv = aws ssm get-command-invocation --region $Region --command-id $CmdId --instance-id $InstanceId --output json 2>$null | ConvertFrom-Json
-  if ($Inv.StandardOutputContent -match 'READY') { break }
+  $CmdId = aws ssm send-command --region $Region --instance-ids $InstanceId --document-name "AWS-RunShellScript" --parameters 'commands=["test -f /opt/dukan-sathi/image_ready && echo READY || echo BUILDING"]' --query "Command.CommandId" --output text 2>$null
+  if ($CmdId) {
+    Start-Sleep -Seconds 5
+    $Inv = aws ssm get-command-invocation --region $Region --command-id $CmdId --instance-id $InstanceId --output json 2>$null | ConvertFrom-Json
+    if ($Inv -and $Inv.StandardOutputContent -match 'READY') { break }
+  }
   Start-Sleep -Seconds 15
 }
+$ErrorActionPreference = 'Stop'
 
 Write-Host "Starting NestJS API container & running Prisma migrations on EC2..."
+$SsmParamsPath = Join-Path $env:TEMP "ds_ssm_start.json"
+'{"commands":["/usr/local/bin/start-dukan-api.sh","sleep 12","curl -fsS http://127.0.0.1:3000/api/v1/health"]}' | Set-Content -Path $SsmParamsPath -Encoding Ascii
 $StartCmdId = aws ssm send-command `
   --region $Region `
   --instance-ids $InstanceId `
   --document-name "AWS-RunShellScript" `
-  --parameters 'commands=["/usr/local/bin/start-dukan-api.sh","sleep 15","curl -fsS http://127.0.0.1:3000/api/v1/health"]' `
+  --parameters "file://$SsmParamsPath" `
   --query "Command.CommandId" --output text
 
 for ($i = 0; $i -lt 40; $i++) {
