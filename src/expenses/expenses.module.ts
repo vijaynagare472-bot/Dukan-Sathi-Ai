@@ -1,15 +1,9 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { Injectable, Module, NotFoundException } from '@nestjs/common';
-import {
-  IsDateString,
-  IsEnum,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Min,
-} from 'class-validator';
+import { IsDateString, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -31,8 +25,22 @@ const EXPENSE_CATEGORIES = [
 
 const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD', 'CREDIT'] as const;
 
+export function mapExpenseCategory(raw: string): { category: string; customCategory?: string } {
+  const norm = raw.trim().toUpperCase().replace(/\s+/g, '_');
+  if ((EXPENSE_CATEGORIES as readonly string[]).includes(norm)) {
+    return { category: norm };
+  }
+  if (/RENT|किराया/.test(norm)) return { category: 'SHOP_RENT', customCategory: raw };
+  if (/ELECTRIC|बिजली/.test(norm)) return { category: 'ELECTRICITY', customCategory: raw };
+  if (/SALARY|वेतन|सैलरी/.test(norm)) return { category: 'STAFF_SALARY', customCategory: raw };
+  if (/TRANSPORT|किराया|गाड़ी/.test(norm)) return { category: 'TRANSPORT', customCategory: raw };
+  if (/FOOD|चाय|नाश्ता|खाना/.test(norm)) return { category: 'FOOD', customCategory: raw };
+  if (/INTERNET|WIFI|RECHARGE/.test(norm)) return { category: 'INTERNET', customCategory: raw };
+  return { category: 'OTHER', customCategory: raw.trim() };
+}
+
 export class CreateExpenseDto {
-  @IsEnum(EXPENSE_CATEGORIES)
+  @IsString()
   category: string;
 
   @IsNumber()
@@ -43,8 +51,9 @@ export class CreateExpenseDto {
   @IsString()
   description?: string;
 
+  @IsOptional()
   @IsEnum(PAYMENT_METHODS)
-  paidVia: string;
+  paidVia?: string;
 
   @IsDateString()
   expenseDate: string;
@@ -52,6 +61,14 @@ export class CreateExpenseDto {
   @IsOptional()
   @IsString()
   receiptUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  source?: string;
+
+  @IsOptional()
+  @IsString()
+  clientUuid?: string;
 }
 
 export class UpdateExpenseDto {
@@ -83,7 +100,7 @@ export class ExpensesService {
   async summary(businessId: string, from: Date, to: Date) {
     const group = await this.prisma.expense.groupBy({
       by: ['category'],
-      where: { businessId, expenseDate: { gte: from, lte: to } },
+      where: { businessId, deletedAt: null, expenseDate: { gte: from, lte: to } },
       _sum: { amount: true },
     });
     const total = group.reduce((sum, g) => sum + Number(g._sum.amount ?? 0), 0);
@@ -94,6 +111,7 @@ export class ExpensesService {
     return this.prisma.expense.findMany({
       where: {
         businessId,
+        deletedAt: null,
         ...(from || to
           ? {
               expenseDate: {
@@ -109,15 +127,26 @@ export class ExpensesService {
   }
 
   async create(user: AuthenticatedUser, dto: CreateExpenseDto) {
+    if (dto.clientUuid) {
+      const existing = await this.prisma.expense.findFirst({
+        where: { businessId: user.businessId, clientUuid: dto.clientUuid },
+      });
+      if (existing) return existing;
+    }
+
+    const mapped = mapExpenseCategory(dto.category);
     const expense = await this.prisma.expense.create({
       data: {
         businessId: user.businessId,
-        category: dto.category as never,
+        clientUuid: dto.clientUuid,
+        category: mapped.category as never,
+        customCategory: mapped.customCategory,
         amount: dto.amount,
         description: dto.description,
-        paidVia: dto.paidVia as never,
-        expenseDate: new Date(dto.expenseDate),
+        paidVia: (dto.paidVia ?? 'CASH') as never,
+        source: dto.source ?? 'manual',
         receiptUrl: dto.receiptUrl,
+        expenseDate: new Date(dto.expenseDate),
         createdById: user.userId,
       },
     });
@@ -134,7 +163,7 @@ export class ExpensesService {
 
   async update(user: AuthenticatedUser, id: string, dto: UpdateExpenseDto) {
     const before = await this.prisma.expense.findFirst({
-      where: { id, businessId: user.businessId },
+      where: { id, businessId: user.businessId, deletedAt: null },
     });
     if (!before) throw new NotFoundException('Expense not found');
     const after = await this.prisma.expense.update({
@@ -160,10 +189,10 @@ export class ExpensesService {
 
   async remove(user: AuthenticatedUser, id: string) {
     const before = await this.prisma.expense.findFirst({
-      where: { id, businessId: user.businessId },
+      where: { id, businessId: user.businessId, deletedAt: null },
     });
     if (!before) throw new NotFoundException('Expense not found');
-    await this.prisma.expense.delete({ where: { id } });
+    await this.prisma.expense.update({ where: { id }, data: { deletedAt: new Date() } });
     await this.audit.log({
       businessId: user.businessId,
       userId: user.userId,
@@ -177,7 +206,7 @@ export class ExpensesService {
 }
 
 @Controller('expenses')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 export class ExpensesController {
   constructor(private readonly expenses: ExpensesService) {}
 

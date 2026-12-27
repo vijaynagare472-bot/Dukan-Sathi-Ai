@@ -3,6 +3,7 @@ import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
 import { ProductsService } from './products.service';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -21,7 +22,7 @@ class AdjustStockDto {
 }
 
 @Controller('products')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 

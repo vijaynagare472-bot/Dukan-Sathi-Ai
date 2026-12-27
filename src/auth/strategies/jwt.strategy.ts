@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { getJwtSecret } from '../../common/config/jwt-secret';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -12,7 +13,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: config.get<string>('JWT_SECRET', 'dev-secret-change-me'),
+      secretOrKey: getJwtSecret(config),
     });
   }
 
@@ -21,6 +22,11 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (!user || user.status !== 'ACTIVE') {
       throw new UnauthorizedException('User inactive');
     }
-    return { userId: payload.sub, businessId: payload.businessId, role: payload.role };
+    return {
+      userId: payload.sub,
+      businessId: payload.businessId ?? null,
+      role: payload.role ?? null,
+      isSuperAdmin: user.isSuperAdmin,
+    };
   }
 }

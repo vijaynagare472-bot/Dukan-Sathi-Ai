@@ -15,13 +15,27 @@ export class ProductsService {
     private readonly audit: AuditService,
   ) {}
 
+  private async resolveCategoryId(businessId: string, categoryId?: string, categoryName?: string): Promise<string | undefined> {
+    if (categoryId) return categoryId;
+    const clean = categoryName?.trim();
+    if (!clean) return undefined;
+    const cat = await this.prisma.category.upsert({
+      where: { businessId_name: { businessId, name: clean } },
+      update: { isActive: true },
+      create: { businessId, name: clean },
+    });
+    return cat.id;
+  }
+
   async list(businessId: string, opts: { search?: string; lowStock?: boolean; skip?: number; take?: number }) {
     const products = await this.prisma.product.findMany({
       where: {
         businessId,
         isActive: true,
+        deletedAt: null,
         ...(opts.search ? { name: { contains: opts.search, mode: 'insensitive' } } : {}),
       },
+      include: { category: { select: { id: true, name: true } } },
       skip: opts.lowStock ? undefined : opts.skip,
       take: opts.lowStock ? undefined : (opts.take ?? 100),
       orderBy: { createdAt: 'desc' },
@@ -30,23 +44,41 @@ export class ProductsService {
     if (!opts.lowStock) return products;
 
     return products
-      .filter((p) => p.trackInventory && (Number(p.stockQty) <= 0 || (Number(p.minStockLevel) > 0 && Number(p.stockQty) <= Number(p.minStockLevel))))
+      .filter(
+        (p) =>
+          p.trackInventory &&
+          (Number(p.stockQty) <= 0 ||
+            (Number(p.minStockLevel) > 0 && Number(p.stockQty) <= Number(p.minStockLevel))),
+      )
       .slice(opts.skip ?? 0, (opts.skip ?? 0) + (opts.take ?? 100));
   }
 
   async get(businessId: string, id: string) {
-    const product = await this.prisma.product.findFirst({ where: { id, businessId } });
+    const product = await this.prisma.product.findFirst({
+      where: { id, businessId, deletedAt: null },
+      include: { category: { select: { id: true, name: true } } },
+    });
     if (!product) throw new NotFoundException('Product not found');
     return product;
   }
 
   async create(actor: Actor, dto: CreateProductDto) {
-    const { openingStock = 0, ...data } = dto;
+    const { openingStock = 0, categoryName, categoryId, ...data } = dto;
+    const resolvedCatId = await this.resolveCategoryId(actor.businessId, categoryId, categoryName);
+
+    if (dto.clientUuid) {
+      const existing = await this.prisma.product.findFirst({
+        where: { businessId: actor.businessId, clientUuid: dto.clientUuid },
+      });
+      if (existing) return existing;
+    }
+
     const product = await this.prisma.$transaction(async (tx) => {
       const created = await tx.product.create({
         data: {
           ...data,
           businessId: actor.businessId,
+          categoryId: resolvedCatId,
           stockQty: openingStock,
         },
       });
@@ -77,7 +109,17 @@ export class ProductsService {
 
   async update(actor: Actor, id: string, dto: UpdateProductDto) {
     const before = await this.get(actor.businessId, id);
-    const after = await this.prisma.product.update({ where: { id }, data: dto });
+    const { categoryName, categoryId, ...rest } = dto;
+    const resolvedCatId = await this.resolveCategoryId(actor.businessId, categoryId, categoryName);
+
+    const after = await this.prisma.product.update({
+      where: { id },
+      data: {
+        ...rest,
+        ...(resolvedCatId !== undefined ? { categoryId: resolvedCatId } : {}),
+        syncVersion: { increment: 1 },
+      },
+    });
     await this.audit.log({
       businessId: actor.businessId,
       userId: actor.userId,
@@ -95,9 +137,10 @@ export class ProductsService {
     if (!product.trackInventory) throw new ForbiddenException('Product does not track inventory');
 
     return this.prisma.$transaction(async (tx) => {
+      const nextQty = Math.max(0, Number(product.stockQty) + quantity);
       const updated = await tx.product.update({
         where: { id },
-        data: { stockQty: { increment: quantity } },
+        data: { stockQty: nextQty, syncVersion: { increment: 1 } },
       });
       await tx.stockMovement.create({
         data: {
@@ -131,7 +174,7 @@ export class ProductsService {
 
   async valuation(businessId: string) {
     const products = await this.prisma.product.findMany({
-      where: { businessId, isActive: true, trackInventory: true },
+      where: { businessId, isActive: true, deletedAt: null, trackInventory: true },
       select: { stockQty: true, purchasePrice: true },
     });
     const totalQuantity = products.reduce((sum, p) => sum + Number(p.stockQty), 0);

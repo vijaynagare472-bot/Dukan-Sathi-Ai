@@ -7,7 +7,15 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsString()
+  clientUuid?: string;
+
+  @IsOptional()
+  @IsString()
   categoryId?: string;
+
+  @IsOptional()
+  @IsString()
+  categoryName?: string;
 
   @IsOptional()
   @IsString()
@@ -16,6 +24,10 @@ export class CreateProductDto {
   @IsOptional()
   @IsString()
   barcode?: string;
+
+  @IsOptional()
+  @IsString()
+  hsn?: string;
 
   @IsOptional()
   @IsString()
@@ -47,6 +59,14 @@ export class CreateProductDto {
   minStockLevel?: number;
 
   @IsOptional()
+  @IsString()
+  photoUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  photoPreset?: string;
+
+  @IsOptional()
   @IsBoolean()
   isService?: boolean;
 
@@ -66,6 +86,22 @@ export class UpdateProductDto {
   categoryId?: string;
 
   @IsOptional()
+  @IsString()
+  categoryName?: string;
+
+  @IsOptional()
+  @IsString()
+  hsn?: string;
+
+  @IsOptional()
+  @IsString()
+  barcode?: string;
+
+  @IsOptional()
+  @IsString()
+  unit?: string;
+
+  @IsOptional()
   @IsNumber()
   @Min(0)
   purchasePrice?: number;
@@ -83,7 +119,20 @@ export class UpdateProductDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  stockQty?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
   minStockLevel?: number;
+
+  @IsOptional()
+  @IsString()
+  photoUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  photoPreset?: string;
 
   @IsOptional()
   @IsBoolean()

@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Dukan Saathi Production Baseline Infrastructure (ap-south-1 Mumbai).
+  Uses EC2 (t3.micro Free-Tier eligible) + Private RDS PostgreSQL (db.t3.micro Free-Tier eligible)
+  + Private S3 Bucket (Media/Invoices/Backups) + CloudWatch Logs. No Redis provisioned.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  DbInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  DbMasterUsername:
+    Type: String
+    Default: dukanadmin
+  DbMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+  SshCidr:
+    Type: String
+    Default: 0.0.0.0/32
+    Description: Restrict SSH (port 22) to operator IP only, or leave 0.0.0.0/32 to use SSM Session Manager.
+
+Resources:
+  MediaAndBackupBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'dukan-sathi-media-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ArchiveOldBackupsAndTempUploads
+            Status: Enabled
+            Prefix: backups/
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+            ExpirationInDays: 365
+          - Id: ExpireIncompleteMultipart
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 3
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedOrigins: ['https://*.pages.dev']
+            MaxAge: 3600
+
+  BackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/dukan-sathi/${EnvironmentName}/api'
+      RetentionInDays: 30
+
+  BackendRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: DukanSathiMediaS3Access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${MediaAndBackupBucket.Arn}/*'
+              - Effect: Allow
+                Action: ssm:GetParametersByPath
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/dukan-sathi/${EnvironmentName}/*'
+
+  BackendInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref BackendRole
+
+Outputs:
+  MediaBucketName:
+    Value: !Ref MediaAndBackupBucket
+  LogGroupName:
+    Value: !Ref BackendLogGroup
+  BackendRoleArn:
+    Value: !GetAtt BackendRole.Arn

@@ -6,7 +6,9 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { FirebaseService } from './firebase.service';
+import { GoogleAuthService, GoogleTokenVerifier } from './google.service';
 import { AuditModule } from '../common/audit/audit.module';
+import { getJwtSecret } from '../common/config/jwt-secret';
 
 @Module({
   imports: [
@@ -16,13 +18,19 @@ import { AuditModule } from '../common/audit/audit.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET', 'dev-secret-change-me'),
-        signOptions: { expiresIn: config.get<string>('JWT_EXPIRES_IN', '7d') as never },
+        secret: getJwtSecret(config),
+        signOptions: { expiresIn: config.get<string>('JWT_EXPIRES_IN', '15m') as never },
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy, FirebaseService],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    FirebaseService,
+    GoogleAuthService,
+    { provide: GoogleTokenVerifier, useExisting: GoogleAuthService },
+  ],
   controllers: [AuthController],
-  exports: [JwtModule],
+  exports: [JwtModule, AuthService],
 })
 export class AuthModule {}

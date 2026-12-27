@@ -1,5 +1,22 @@
-import { CanActivate, Controller, Get, Param, Patch, Query, UseGuards, ExecutionContext } from '@nestjs/common';
-import { ForbiddenException, Injectable, Module, SetMetadata, UseInterceptors } from '@nestjs/common';
+import {
+  Body,
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  ForbiddenException,
+  Get,
+  Injectable,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../common/authenticated-user';
@@ -10,35 +27,179 @@ export class SuperAdminGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
-    const user = request.user as AuthenticatedUser;
+    const user = request.user as AuthenticatedUser | undefined;
+    if (!user?.userId) throw new ForbiddenException('Authentication required');
     const dbUser = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!dbUser?.isSuperAdmin) {
+    if (!dbUser?.isSuperAdmin || dbUser.status !== 'ACTIVE') {
       throw new ForbiddenException('Super admin access required');
     }
     return true;
   }
 }
 
+export class UpdateUserStatusDto {
+  @IsEnum(['ACTIVE', 'DISABLED'])
+  status: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isSuperAdmin?: boolean;
+}
+
+export class AdminSubscriptionDto {
+  @IsEnum(['FREE', 'STARTER', 'PRO', 'PREMIUM_AI', 'ENTERPRISE'])
+  plan: string;
+
+  @IsEnum(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELLED', 'EXPIRED'])
+  status: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  days?: number;
+}
+
+export class UpsertCouponDto {
+  @IsString()
+  code: string;
+
+  @IsEnum(['PERCENT', 'FLAT'])
+  discountType: string;
+
+  @IsNumber()
+  @Min(0.01)
+  discountValue: number;
+
+  @IsOptional()
+  @IsString()
+  applicablePlan?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxUses?: number;
+
+  @IsOptional()
+  @IsDateString()
+  expiresAt?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class UpsertBannerDto {
+  @IsString()
+  title: string;
+
+  @IsString()
+  body: string;
+
+  @IsOptional()
+  @IsEnum(['INFO', 'PROMO', 'WARNING'])
+  type?: string;
+
+  @IsOptional()
+  @IsEnum(['ALL', 'OWNER', 'STAFF'])
+  targetRole?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class UpsertAppVersionDto {
+  @IsString()
+  minVersion: string;
+
+  @IsString()
+  latestVersion: string;
+
+  @IsOptional()
+  @IsBoolean()
+  forceUpdate?: boolean;
+
+  @IsOptional()
+  @IsString()
+  releaseNotes?: string;
+}
+
+export class UpdateSupportTicketDto {
+  @IsOptional()
+  @IsEnum(['OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'])
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  assignedStaff?: string;
+
+  @IsOptional()
+  @IsString()
+  adminReply?: string;
+
+  @IsOptional()
+  @IsString()
+  internalNotes?: string;
+}
+
+export class UpsertFeatureFlagDto {
+  @IsString()
+  featureId: string;
+
+  @IsString()
+  featureName: string;
+
+  @IsString()
+  category: string;
+
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  subscriptionRequirement?: string;
+}
+
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
 
   async overview() {
     const now = new Date();
     const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-    const [totalBusinesses, activeBusinesses, totalUsers, activeSubs, revenue, aiMessagesToday] =
-      await Promise.all([
-        this.prisma.business.count(),
-        this.prisma.business.count({ where: { isActive: true } }),
-        this.prisma.user.count({ where: { status: 'ACTIVE' } }),
-        this.prisma.subscription.findMany({ where: { status: 'ACTIVE' }, select: { plan: true } }),
-        this.prisma.paymentRecord.aggregate({
-          where: { status: 'PAID' },
-          _sum: { amount: true },
-        }),
-        this.prisma.aiConversation.count({ where: { createdAt: { gte: dayStart }, role: 'USER' } }),
-      ]);
+    const [
+      totalBusinesses,
+      activeBusinesses,
+      totalUsers,
+      activeSubs,
+      revenue,
+      aiMessagesToday,
+      openTickets,
+      waMessagesCount,
+      salesTotal,
+    ] = await Promise.all([
+      this.prisma.business.count(),
+      this.prisma.business.count({ where: { isActive: true } }),
+      this.prisma.user.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.subscription.findMany({ where: { status: 'ACTIVE' }, select: { plan: true } }),
+      this.prisma.paymentRecord.aggregate({
+        where: { status: 'PAID' },
+        _sum: { amount: true },
+      }),
+      this.prisma.aiConversation.count({ where: { createdAt: { gte: dayStart }, role: 'USER' } }),
+      this.prisma.supportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+      this.prisma.whatsappMessage.count(),
+      this.prisma.sale.aggregate({ where: { status: { not: 'CANCELLED' } }, _sum: { total: true }, _count: true }),
+    ]);
 
     const byPlan: Record<string, number> = {};
     for (const s of activeSubs) {
@@ -54,6 +215,10 @@ export class AdminService {
       subscriptionsByPlan: byPlan,
       revenueCollected: Number(revenue._sum.amount ?? 0),
       aiMessagesToday,
+      openTickets,
+      whatsappMessages: waMessagesCount,
+      totalGmvSales: Number(salesTotal._sum.total ?? 0),
+      totalBillsCount: salesTotal._count,
     };
   }
 
@@ -61,24 +226,264 @@ export class AdminService {
     return this.prisma.business.findMany({
       where: search ? { name: { contains: search, mode: 'insensitive' } } : {},
       include: {
-        members: { where: { role: 'OWNER' }, select: { user: { select: { phone: true, displayName: true } } } },
-        subscriptions: { where: { status: 'ACTIVE' }, select: { plan: true, endsAt: true } },
+        members: { where: { role: 'OWNER' }, select: { user: { select: { phone: true, email: true, displayName: true } } } },
+        subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { plan: true, status: true, endsAt: true } },
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
   }
 
-  async setBusinessActive(id: string, isActive: boolean) {
+  setBusinessActive(id: string, isActive: boolean) {
     return this.prisma.business.update({ where: { id }, data: { isActive } });
   }
 
-  listUsers() {
+  listUsers(search?: string) {
     return this.prisma.user.findMany({
-      select: { id: true, phone: true, email: true, displayName: true, isSuperAdmin: true, status: true, createdAt: true },
+      where: search
+        ? {
+            OR: [
+              { displayName: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+              { phone: { contains: search } },
+            ],
+          }
+        : {},
+      select: {
+        id: true,
+        phone: true,
+        email: true,
+        displayName: true,
+        isSuperAdmin: true,
+        status: true,
+        createdAt: true,
+        memberships: { select: { businessId: true, role: true, isActive: true, business: { select: { name: true } } } },
+      },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+  }
+
+  async updateUserStatus(id: string, dto: UpdateUserStatusDto) {
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('User not found');
+    return this.prisma.user.update({
+      where: { id },
+      data: {
+        status: dto.status as never,
+        ...(dto.isSuperAdmin !== undefined ? { isSuperAdmin: dto.isSuperAdmin } : {}),
+      },
+      select: { id: true, email: true, phone: true, displayName: true, isSuperAdmin: true, status: true },
+    });
+  }
+
+  listStaff() {
+    return this.prisma.businessMember.findMany({
+      include: {
+        user: { select: { id: true, email: true, phone: true, displayName: true, status: true } },
+        business: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    });
+  }
+
+  listSubscriptions() {
+    return this.prisma.subscription.findMany({
+      include: {
+        business: { select: { id: true, name: true, city: true, ownerMobile: true } },
+        paymentRecords: { orderBy: { createdAt: 'desc' }, take: 5 },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async setBusinessSubscription(businessId: string, dto: AdminSubscriptionDto) {
+    const biz = await this.prisma.business.findUnique({ where: { id: businessId } });
+    if (!biz) throw new NotFoundException('Business not found');
+
+    const now = new Date();
+    const endsAt = new Date(now.getTime() + (dto.days ?? 30) * 86_400_000);
+    const existing = await this.prisma.subscription.findFirst({
+      where: { businessId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (existing) {
+      return this.prisma.subscription.update({
+        where: { id: existing.id },
+        data: { plan: dto.plan as never, status: dto.status as never, startsAt: now, endsAt },
+      });
+    }
+    return this.prisma.subscription.create({
+      data: {
+        businessId,
+        userId: biz.ownerUserId,
+        plan: dto.plan as never,
+        status: dto.status as never,
+        startsAt: now,
+        endsAt,
+      },
+    });
+  }
+
+  listCoupons() {
+    return this.prisma.coupon.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  upsertCoupon(dto: UpsertCouponDto) {
+    const code = dto.code.trim().toUpperCase();
+    return this.prisma.coupon.upsert({
+      where: { code },
+      update: {
+        discountType: dto.discountType,
+        discountValue: dto.discountValue,
+        applicablePlan: dto.applicablePlan,
+        maxUses: dto.maxUses ?? 100,
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        isActive: dto.isActive ?? true,
+      },
+      create: {
+        code,
+        discountType: dto.discountType,
+        discountValue: dto.discountValue,
+        applicablePlan: dto.applicablePlan,
+        maxUses: dto.maxUses ?? 100,
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        isActive: dto.isActive ?? true,
+      },
+    });
+  }
+
+  listReferrals() {
+    return this.prisma.referralRecord.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+  }
+
+  async whatsappOverview() {
+    const [configs, recentMessages] = await Promise.all([
+      this.prisma.whatsappShopConfig.findMany({
+        select: {
+          id: true,
+          businessId: true,
+          phoneNumberId: true,
+          displayPhoneNumber: true,
+          verifiedName: true,
+          connectionStatus: true,
+          lastError: true,
+          updatedAt: true,
+          business: { select: { name: true } },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.whatsappMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+    ]);
+    return { configs, recentMessages };
+  }
+
+  listTickets(status?: string) {
+    return this.prisma.supportTicket.findMany({
+      where: status ? { status } : {},
+      include: { business: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  updateTicket(id: string, dto: UpdateSupportTicketDto) {
+    return this.prisma.supportTicket.update({
+      where: { id },
+      data: dto,
+    });
+  }
+
+  listBanners() {
+    return this.prisma.notificationBanner.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  createBanner(dto: UpsertBannerDto) {
+    return this.prisma.notificationBanner.create({
+      data: {
+        title: dto.title,
+        body: dto.body,
+        type: dto.type ?? 'INFO',
+        targetRole: dto.targetRole ?? 'ALL',
+        isActive: dto.isActive ?? true,
+      },
+    });
+  }
+
+  toggleBanner(id: string, isActive: boolean) {
+    return this.prisma.notificationBanner.update({ where: { id }, data: { isActive } });
+  }
+
+  listAppVersions() {
+    return this.prisma.appVersionConfig.findMany();
+  }
+
+  upsertAppVersion(platform: string, dto: UpsertAppVersionDto) {
+    const key = platform.trim().toUpperCase();
+    return this.prisma.appVersionConfig.upsert({
+      where: { platform: key },
+      update: {
+        minVersion: dto.minVersion,
+        latestVersion: dto.latestVersion,
+        forceUpdate: dto.forceUpdate ?? false,
+        releaseNotes: dto.releaseNotes ?? '',
+      },
+      create: {
+        platform: key,
+        minVersion: dto.minVersion,
+        latestVersion: dto.latestVersion,
+        forceUpdate: dto.forceUpdate ?? false,
+        releaseNotes: dto.releaseNotes ?? '',
+      },
+    });
+  }
+
+  listFeatures() {
+    return this.prisma.featureFlag.findMany({ orderBy: { category: 'asc' } });
+  }
+
+  upsertFeature(dto: UpsertFeatureFlagDto) {
+    return this.prisma.featureFlag.upsert({
+      where: { featureId: dto.featureId },
+      update: {
+        featureName: dto.featureName,
+        category: dto.category,
+        status: dto.status ?? 'AVAILABLE',
+        enabled: dto.enabled ?? true,
+        subscriptionRequirement: dto.subscriptionRequirement ?? 'FREE',
+      },
+      create: {
+        featureId: dto.featureId,
+        featureName: dto.featureName,
+        category: dto.category,
+        status: dto.status ?? 'AVAILABLE',
+        enabled: dto.enabled ?? true,
+        subscriptionRequirement: dto.subscriptionRequirement ?? 'FREE',
+      },
+    });
+  }
+
+  async systemHealth() {
+    await this.prisma.$queryRaw`SELECT 1`;
+    const diagnostics = await this.prisma.errorDiagnostic.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+    return {
+      status: 'HEALTHY',
+      database: 'CONNECTED',
+      timestamp: new Date().toISOString(),
+      integrations: {
+        googleOAuth: Boolean(this.config.get('GOOGLE_CLIENT_ID')),
+        razorpay: Boolean(this.config.get('RAZORPAY_KEY_ID') && this.config.get('RAZORPAY_KEY_SECRET')),
+        s3Storage: Boolean(this.config.get('S3_BUCKET')),
+        whatsappWebhook: Boolean(this.config.get('WHATSAPP_APP_SECRET') && this.config.get('WHATSAPP_WEBHOOK_VERIFY_TOKEN')),
+        geminiAi: Boolean(this.config.get('GEMINI_API_KEY')),
+      },
+      recentDiagnostics: diagnostics,
+    };
   }
 
   async aiUsage(days: number) {
@@ -128,8 +533,98 @@ export class AdminController {
   }
 
   @Get('users')
-  users() {
-    return this.admin.listUsers();
+  users(@Query('search') search?: string) {
+    return this.admin.listUsers(search);
+  }
+
+  @Patch('users/:id/status')
+  updateUser(@Param('id') id: string, @Body() dto: UpdateUserStatusDto) {
+    return this.admin.updateUserStatus(id, dto);
+  }
+
+  @Get('staff')
+  staff() {
+    return this.admin.listStaff();
+  }
+
+  @Get('subscriptions')
+  subscriptions() {
+    return this.admin.listSubscriptions();
+  }
+
+  @Put('subscriptions/:businessId')
+  setSubscription(@Param('businessId') businessId: string, @Body() dto: AdminSubscriptionDto) {
+    return this.admin.setBusinessSubscription(businessId, dto);
+  }
+
+  @Get('coupons')
+  coupons() {
+    return this.admin.listCoupons();
+  }
+
+  @Post('coupons')
+  upsertCoupon(@Body() dto: UpsertCouponDto) {
+    return this.admin.upsertCoupon(dto);
+  }
+
+  @Get('referrals')
+  referrals() {
+    return this.admin.listReferrals();
+  }
+
+  @Get('whatsapp')
+  whatsapp() {
+    return this.admin.whatsappOverview();
+  }
+
+  @Get('support/tickets')
+  tickets(@Query('status') status?: string) {
+    return this.admin.listTickets(status);
+  }
+
+  @Patch('support/tickets/:id')
+  updateTicket(@Param('id') id: string, @Body() dto: UpdateSupportTicketDto) {
+    return this.admin.updateTicket(id, dto);
+  }
+
+  @Get('banners')
+  banners() {
+    return this.admin.listBanners();
+  }
+
+  @Post('banners')
+  createBanner(@Body() dto: UpsertBannerDto) {
+    return this.admin.createBanner(dto);
+  }
+
+  @Patch('banners/:id/status')
+  toggleBanner(@Param('id') id: string, @Query('active') active: string) {
+    return this.admin.toggleBanner(id, active === 'true');
+  }
+
+  @Get('app-versions')
+  versions() {
+    return this.admin.listAppVersions();
+  }
+
+  @Put('app-versions/:platform')
+  upsertVersion(@Param('platform') platform: string, @Body() dto: UpsertAppVersionDto) {
+    return this.admin.upsertAppVersion(platform, dto);
+  }
+
+  @Get('features')
+  features() {
+    return this.admin.listFeatures();
+  }
+
+  @Post('features')
+  upsertFeature(@Body() dto: UpsertFeatureFlagDto) {
+    return this.admin.upsertFeature(dto);
+  }
+
+  @Get('system-health')
+  systemHealth() {
+    return this.admin.systemHealth();
   }
 
   @Get('ai-usage')

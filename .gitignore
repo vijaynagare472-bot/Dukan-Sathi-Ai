@@ -1,6 +1,9 @@
 node_modules/
+admin-panel/node_modules/
+admin-panel/dist/
 dist/
 .env
 *.log
+*.tsbuildinfo
 coverage/
 .DS_Store

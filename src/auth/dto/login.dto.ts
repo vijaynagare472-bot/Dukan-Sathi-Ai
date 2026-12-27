@@ -14,3 +14,21 @@ export class FirebaseLoginDto {
   @MinLength(10)
   idToken: string;
 }
+
+export class GoogleLoginDto {
+  @IsString()
+  @MinLength(10)
+  idToken: string;
+}
+
+export class RefreshTokenDto {
+  @IsString()
+  @MinLength(20)
+  refreshToken: string;
+}
+
+export class SwitchBusinessDto {
+  @IsString()
+  @MinLength(5)
+  businessId: string;
+}

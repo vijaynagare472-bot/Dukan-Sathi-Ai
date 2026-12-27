@@ -187,6 +187,34 @@ export class SubscriptionsService {
           after: { status: 'PAID', via: 'webhook' },
         });
       }
+
+      const saleOrder = await this.prisma.salePaymentOrder.findFirst({
+        where: { razorpayOrderId: paymentEntity.order_id },
+      });
+      if (saleOrder && saleOrder.status !== 'VERIFIED') {
+        await this.prisma.salePaymentOrder.update({
+          where: { id: saleOrder.id },
+          data: {
+            status: 'VERIFIED',
+            verifiedViaWebhook: true,
+            razorpayPaymentId: paymentEntity.id,
+          },
+        });
+        await this.audit.log({
+          businessId: saleOrder.businessId,
+          action: 'UPDATE',
+          entityType: 'SalePaymentOrder',
+          entityId: saleOrder.id,
+          after: { status: 'VERIFIED', paymentId: paymentEntity.id },
+        });
+      }
+    }
+
+    if (event.event === 'payment.failed' && paymentEntity?.order_id) {
+      await this.prisma.salePaymentOrder.updateMany({
+        where: { razorpayOrderId: paymentEntity.order_id, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      });
     }
 
     return { received: true };
@@ -233,6 +261,6 @@ export class RazorpayWebhookController {
 @Module({
   controllers: [SubscriptionsController, RazorpayWebhookController],
   providers: [SubscriptionsService, RazorpayService],
-  exports: [SubscriptionsService],
+  exports: [SubscriptionsService, RazorpayService],
 })
 export class SubscriptionsModule {}
