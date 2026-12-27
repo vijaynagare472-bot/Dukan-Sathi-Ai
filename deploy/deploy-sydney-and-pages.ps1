@@ -170,7 +170,7 @@ $env:VITE_API_BASE_URL = $EffectiveApiBase
 npm run build
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Admin panel build failed" }
 $ErrorActionPreference = 'Continue'
-wrangler pages project create $PagesProject --production-branch main 2>&1 | Out-Null
+wrangler pages project create $PagesProject --production-branch main --force 2>&1 | Out-Null
 $ErrorActionPreference = 'Stop'
 wrangler pages deploy dist --project-name $PagesProject --branch main
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Cloudflare Pages deploy failed" }

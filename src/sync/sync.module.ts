@@ -103,7 +103,7 @@ export class SyncService {
         let serverId: string | undefined;
         const kind = op.entityType.toUpperCase();
 
-        if (kind === 'PRODUCT') {
+        if (kind === 'PRODUCT' || kind === 'PRODUCT_UPSERT') {
           const prod = await this.products.create(actor, {
             name: String(p.name ?? 'Item'),
             clientUuid: op.clientUuid ?? (p.clientUuid ? String(p.clientUuid) : undefined),
@@ -112,29 +112,30 @@ export class SyncService {
             hsn: p.hsn ? String(p.hsn) : undefined,
             barcode: p.barcode ? String(p.barcode) : undefined,
             purchasePrice: Number(p.purchasePrice ?? p.purchase_price ?? 0),
-            sellingPrice: Number(p.sellingPrice ?? p.sell_price ?? 0),
-            taxPercent: Number(p.taxPercent ?? p.gst_rate ?? 0),
+            sellingPrice: Number(p.sellingPrice ?? p.sell_price ?? p.sellPrice ?? 0),
+            taxPercent: Number(p.taxPercent ?? p.gstRate ?? p.gst_rate ?? 0),
             openingStock: Number(p.stock ?? p.openingStock ?? 0),
             minStockLevel: Number(p.minStock ?? p.minStockLevel ?? 0),
             photoUrl: p.photoUrl ? String(p.photoUrl) : undefined,
             photoPreset: p.photoPreset ? String(p.photoPreset) : undefined,
           });
           serverId = prod.id;
-        } else if (kind === 'CUSTOMER') {
+        } else if (kind === 'CUSTOMER' || kind === 'CUSTOMER_UPSERT') {
           const cust = await this.customers.create(actor, {
             name: String(p.name ?? 'Customer'),
-            mobile: p.mobile ? String(p.mobile) : undefined,
+            mobile: p.mobile ? String(p.mobile) : (p.phone ? String(p.phone) : undefined),
             notes: p.notes ? String(p.notes) : undefined,
             clientUuid: op.clientUuid ?? (p.clientUuid ? String(p.clientUuid) : undefined),
           });
           serverId = cust.id;
-        } else if (kind === 'LEDGER') {
+        } else if (kind === 'LEDGER' || kind === 'CUSTOMER_CREDIT' || kind === 'CUSTOMER_PAYMENT') {
           const cid = await this.resolveCustomerId(
             actor.businessId,
             String(p.customerId ?? p.customerClientUuid ?? ''),
           );
           if (!cid) throw new Error('Customer not resolved for ledger sync');
-          const type = String(p.type ?? 'GAVE').toUpperCase() === 'GOT' ? 'GOT' : 'GAVE';
+          const defaultType = kind === 'CUSTOMER_PAYMENT' ? 'GOT' : 'GAVE';
+          const type = String(p.type ?? defaultType).toUpperCase() === 'GOT' ? 'GOT' : 'GAVE';
           const out = await this.customers.recordLedger(actor, cid, type, {
             amount: Number(p.amount ?? 0),
             method: p.method ? String(p.method).toUpperCase() : undefined,
@@ -143,7 +144,7 @@ export class SyncService {
             idempotencyKey: op.idempotencyKey,
           });
           serverId = out.entry.id;
-        } else if (kind === 'EXPENSE') {
+        } else if (kind === 'EXPENSE' || kind === 'EXPENSE_CREATE') {
           const exp = await this.expenses.create(actor, {
             category: String(p.category ?? 'OTHER'),
             amount: Number(p.amount ?? 0),
@@ -154,7 +155,7 @@ export class SyncService {
             clientUuid: op.clientUuid ?? (p.clientUuid ? String(p.clientUuid) : undefined),
           });
           serverId = exp.id;
-        } else if (kind === 'SALE') {
+        } else if (kind === 'SALE' || kind === 'SALE_CREATE') {
           const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
           const items: Array<{
             productId: string;
@@ -165,11 +166,13 @@ export class SyncService {
             hsn?: string;
           }> = [];
           for (const it of rawItems) {
-            const pid = await this.resolveProductId(
-              actor.businessId,
-              String(it.productId ?? it.productClientUuid ?? ''),
-            );
-            if (!pid) throw new Error(`Product not resolved: ${String(it.productId ?? it.productClientUuid)}`);
+            const rawProdRef =
+              it.productId ??
+              it.productClientUuid ??
+              it.clientUuid ??
+              (it.localProductId !== undefined ? `prod_${it.localProductId}` : '');
+            const pid = await this.resolveProductId(actor.businessId, String(rawProdRef));
+            if (!pid) throw new Error(`Product not resolved: ${String(rawProdRef)}`);
             items.push({
               productId: pid,
               quantity: Number(it.quantity ?? it.qty ?? 1),
@@ -182,6 +185,15 @@ export class SyncService {
           const cid = p.customerId || p.customerClientUuid
             ? await this.resolveCustomerId(actor.businessId, String(p.customerId ?? p.customerClientUuid))
             : undefined;
+          const rawPayments = Array.isArray(p.payments)
+            ? p.payments
+            : (Array.isArray(p.payBreakdown) ? p.payBreakdown : undefined);
+          const mappedPayments = Array.isArray(rawPayments)
+            ? (rawPayments as Array<Record<string, unknown>>).map((part) => ({
+                method: String(part.method ?? 'CASH').toUpperCase(),
+                amount: Number(part.amount ?? 0),
+              }))
+            : undefined;
           const sale = await this.sales.create(actor, {
             customerId: cid,
             customerMobile: p.customerMobile ? String(p.customerMobile) : undefined,
@@ -189,10 +201,16 @@ export class SyncService {
             clientUuid: op.clientUuid ?? (p.clientUuid ? String(p.clientUuid) : undefined),
             idempotencyKey: op.idempotencyKey,
             items,
-            payments: Array.isArray(p.payments) ? (p.payments as never) : undefined,
-            paymentMethod: p.paymentMethod ? String(p.paymentMethod).toUpperCase() : undefined,
-            paidAmount: p.paidAmount !== undefined ? Number(p.paidAmount) : undefined,
-            overallDiscount: p.overallDiscount !== undefined ? Number(p.overallDiscount) : 0,
+            payments: mappedPayments as never,
+            paymentMethod: p.paymentMethod
+              ? String(p.paymentMethod).toUpperCase()
+              : (p.method ? String(p.method).toUpperCase() : undefined),
+            paidAmount: p.paidAmount !== undefined
+              ? Number(p.paidAmount)
+              : (p.paid !== undefined ? Number(p.paid) : undefined),
+            overallDiscount: p.overallDiscount !== undefined
+              ? Number(p.overallDiscount)
+              : (p.discount !== undefined ? Number(p.discount) : 0),
             deliveryCharge: p.deliveryCharge !== undefined ? Number(p.deliveryCharge) : 0,
             deliveryAddress: p.deliveryAddress ? String(p.deliveryAddress) : undefined,
             taxInclusive: p.taxInclusive !== undefined ? Boolean(p.taxInclusive) : true,
