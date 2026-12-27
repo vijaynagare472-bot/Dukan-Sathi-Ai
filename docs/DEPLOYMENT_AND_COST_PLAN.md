@@ -1,35 +1,19 @@
-# Dukan Saathi — Production Deployment & Cost Plan (`ap-south-1` + Cloudflare Pages)
+# Dukan Saathi — Production Deployment & Cost Plan (`ap-southeast-2` Sydney + Cloudflare Pages)
 
-## 1. Cost-Effective Architecture (`ap-south-1` Mumbai)
+## 1. Region Resolution (`ap-south-1` vs `ap-southeast-2`)
+- **`ap-south-1` (Mumbai) Blocked:** Calling `ec2:DescribeInstances` in `ap-south-1` failed with an explicit AWS Organizations Service Control Policy deny (`arn:aws:organizations::358563824694:policy/o-naji4xynnj/service_control_policy/p-hdj2wijy`).
+- **`ap-southeast-2` (Sydney) Verified:** Home region (`ap-southeast-2a/2b/2c`), default VPC (`vpc-024f9b874bca5e0cb`), private subnets, RDS PostgreSQL `db.t3.micro` (Postgres 11–18), CloudFormation, SSM, CloudWatch Logs, and S3 are authorized.
+- Template adapted and AWS-validated at [aws-sydney-production.yaml](file:///C:/projects/newonline/Dukan-Sathi-Ai/Dukan-Sathi-Ai/infra/aws-sydney-production.yaml).
 
-- **Compute (NestJS API):** Amazon EC2 `t3.micro` (Amazon Linux 2023 + Docker/Node 22 + Caddy HTTPS reverse proxy) — **750 hrs/month covered under 12-month AWS Free Tier**; post-Free Tier ~$7.50/month (~₹650/month) or `t4g.micro` ~$6.10–$7.30/month. *Note: AWS App Runner is NOT recommended initially because it has no permanent free tier (~$20–$25+/mo minimum idle+active billing).*
-- **Database (PostgreSQL):** Amazon RDS `db.t3.micro` Single-AZ, 20 GB gp3, private subnet / security-group access from EC2 only — **750 hrs/month + 20 GB storage covered under 12-month AWS Free Tier**; post-Free Tier ~$18–$21/month (~₹1,550–₹1,800/month). Automatic daily snapshots (7-day retention) enabled.
-- **Object Storage & Backups:** Amazon S3 (`dukan-sathi-media-<account>-ap-south-1`) — Private bucket (Block Public Access ON, SSE-S3 AES256, Versioning ON, Lifecycle transition to Standard-IA after 30 days). S3 5 GB standard storage covered in 12-month Free Tier; typically <$1–$3/month at early scale.
-- **Redis:** **NOT provisioned ($0)** — code audit confirmed zero Redis usage in NestJS modules (`ThrottlerModule` runs in-memory on single-node deployment).
-- **Secrets & Logs:** AWS Systems Manager Parameter Store (Standard parameters: free) + CloudWatch Logs (`5 GB/mo` ingestion free tier, 30-day retention).
-- **Admin Panel:** Cloudflare Pages (`admin-panel/dist` built via `tsc -b && vite build`) — **$0/month** on Cloudflare Pages Free plan (`*.pages.dev` preview/production URL until custom domain is mapped).
+## 2. Estimated Monthly Cost (`ap-southeast-2` Sydney)
+`aws freetier get-free-tier-usage` returned `[]` for this Organizations member account, so **we do NOT assume Free Tier applies**:
 
-*All paid AWS charges in India (AISPL) attract 18% GST (claimable with valid GSTIN).*
+- **EC2 `t3.micro` (24/7):** ~$9.64/mo + **Public IPv4** (~$3.65/mo) + **20 GB gp3 EBS** (~$2.20/mo) ≈ **$15.49/mo**
+- **RDS PostgreSQL `db.t3.micro` Single-AZ (private, encrypted, 7-day backups):** ~$20.00/mo + **20 GB gp3 SSD** (~$2.20/mo) ≈ **$22.20/mo**
+- **S3 Private Bucket + CloudWatch Logs:** ~$1.00–$2.00/mo at initial load
+- **Redis:** **Not provisioned ($0/mo)** — zero Redis dependency in NestJS modules
+- **Cloudflare Pages (`dukan-sathi-admin`):** **$0/mo** (Free plan)
+- **Estimated Total (without Free Tier):** **~$38–$41 USD/mo** before tax (**~$45–$48 USD/mo** including 18% GST if billed to an Indian entity; if 12-month Free Tier credits are active on your Organizations payer account, compute/RDS base charges drop accordingly leaving IPv4 + egress ~$3.65–$5/mo).
 
-## 2. Manual Pre-Requisites / Blockers Before Live Provisioning
-
-1. **AWS Credentials:** Run `aws login` (or configure IAM profile) in `ap-south-1` and confirm billing/Free Tier status.
-2. **Cost Approval:** Confirm estimated post-Free-Tier monthly spend before running CloudFormation/EC2/RDS provisioning.
-3. **Cloudflare CLI:** Install Wrangler (`npm i -g wrangler`) and run `wrangler login`.
-4. **Production Secrets (`.env` / SSM Parameter Store):**
-   - `JWT_SECRET` (random >= 32 chars)
-   - `GOOGLE_CLIENT_ID` (from Google Cloud Console OAuth Web Client ID)
-   - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
-   - `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, Meta access tokens per shop (or platform default)
-   - `CORS_ORIGINS` (Cloudflare Pages `https://<project>.pages.dev` origin)
-
-## 3. Flutter Production Build & Integration Commands
-
-Pass runtime cloud configuration cleanly via `--dart-define` (offline mode remains active automatically when `API_BASE_URL` is omitted or offline):
-
-```powershell
-flutter build apk --release `
-  --dart-define=API_BASE_URL=https://api.yourdomain-or-aws.nip.io/api/v1 `
-  --dart-define=GOOGLE_SERVER_CLIENT_ID=<YOUR_WEB_OAUTH_CLIENT_ID> `
-  --dart-define=RAZORPAY_KEY=<YOUR_RAZORPAY_KEY_ID>
-```
+## 3. One-Command Execution After Budget Approval
+Run [deploy-sydney-and-pages.ps1](file:///C:/projects/newonline/Dukan-Sathi-Ai/Dukan-Sathi-Ai/deploy/deploy-sydney-and-pages.ps1) locally, then populate `RAZORPAY_*` and `WHATSAPP_*` directly into `/dukan-sathi/prod/*` via AWS SSM Parameter Store (never paste secrets in chat).

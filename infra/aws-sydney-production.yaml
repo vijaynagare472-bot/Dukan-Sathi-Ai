@@ -1,0 +1,351 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Dukan Saathi Production Infrastructure (ap-southeast-2 Sydney).
+  Private RDS PostgreSQL (db.t3.micro, encrypted, 7-day automated backups, zero public access) +
+  EC2 Backend (t3.micro, IMDSv2, encrypted gp3 EBS, Docker + HTTPS reverse proxy) +
+  Private S3 Bucket (AES256, Versioning) + CloudWatch Logs + SSM Parameter Store. No Redis provisioned.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: prod
+    AllowedValues: [prod, staging]
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Existing VPC ID in ap-southeast-2
+  BackendSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet ID for EC2 API reverse proxy (e.g. ap-southeast-2a)
+  PrivateSubnetCidr1:
+    Type: String
+    Default: 172.31.48.0/24
+  PrivateSubnetCidr2:
+    Type: String
+    Default: 172.31.49.0/24
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  DbInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  DbAllocatedStorageGb:
+    Type: Number
+    Default: 20
+    MinValue: 20
+  DbName:
+    Type: String
+    Default: dukan_sathi
+  DbMasterUsername:
+    Type: String
+    Default: dukanadmin
+  DbMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  GitRepoUrl:
+    Type: String
+    Default: https://github.com/vijaynagare472-bot/Dukan-Sathi-Ai.git
+  GitBranch:
+    Type: String
+    Default: feat/production-cloud-backend
+
+Resources:
+  # Isolated Private Subnets (no Internet Gateway route) for RDS PostgreSQL
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VpcId
+      Tags:
+        - Key: Name
+          Value: !Sub 'dukan-sathi-${EnvironmentName}-private-rt'
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: ap-southeast-2b
+      CidrBlock: !Ref PrivateSubnetCidr1
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub 'dukan-sathi-${EnvironmentName}-rds-private-2b'
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: ap-southeast-2c
+      CidrBlock: !Ref PrivateSubnetCidr2
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub 'dukan-sathi-${EnvironmentName}-rds-private-2c'
+
+  PrivateSubnet1RouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet1
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnet2RouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet2
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateDbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets for Dukan Saathi PostgreSQL RDS
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+
+  BackendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTP/HTTPS access only for Dukan Saathi API reverse proxy (SSH disabled; use SSM)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+
+  RdsSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow PostgreSQL strictly from BackendSecurityGroup only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref BackendSecurityGroup
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 172.31.0.0/16
+
+  DatabaseInstance:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub 'dukan-sathi-${EnvironmentName}-pg'
+      Engine: postgres
+      EngineVersion: '16'
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbAllocatedStorageGb
+      StorageType: gp3
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      DeletionProtection: true
+      DBName: !Ref DbName
+      MasterUsername: !Ref DbMasterUsername
+      MasterUserPassword: !Ref DbMasterPassword
+      VPCSecurityGroups:
+        - !Ref RdsSecurityGroup
+      DBSubnetGroupName: !Ref PrivateDbSubnetGroup
+      AutoMinorVersionUpgrade: true
+
+  MediaAndBackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub 'dukan-sathi-media-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ArchiveOldBackupsAndTempUploads
+            Status: Enabled
+            Prefix: backups/
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+            ExpirationInDays: 365
+          - Id: ExpireIncompleteMultipart
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 3
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedOrigins: ['https://*.pages.dev']
+            MaxAge: 3600
+
+  BackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/dukan-sathi/${EnvironmentName}/api'
+      RetentionInDays: 30
+
+  BackendRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: DukanSathiMediaAndSsmLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${MediaAndBackupBucket.Arn}/*'
+              - Effect: Allow
+                Action:
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/dukan-sathi/${EnvironmentName}/*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt BackendLogGroup.Arn
+
+  BackendInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref BackendRole
+
+  BackendInstance:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - DatabaseInstance
+      - MediaAndBackupBucket
+      - BackendLogGroup
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref LatestAmiId
+      SubnetId: !Ref BackendSubnetId
+      SecurityGroupIds:
+        - !Ref BackendSecurityGroup
+      IamInstanceProfile: !Ref BackendInstanceProfile
+      MetadataOptions:
+        HttpTokens: required
+        HttpEndpoint: enabled
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub 'dukan-sathi-${EnvironmentName}-api'
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker git jq amazon-cloudwatch-agent
+          systemctl enable --now docker
+
+          # Install Caddy reverse proxy with automatic Let's Encrypt HTTPS once domain/nip.io is configured
+          dnf install -y dnf-plugins-core || true
+          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.9.1/caddy_2.9.1_linux_amd64.tar.gz" -o /tmp/caddy.tar.gz
+          tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
+          chmod +x /usr/local/bin/caddy
+
+          mkdir -p /opt/dukan-sathi /etc/caddy
+          git clone --depth 1 --branch "${GitBranch}" "${GitRepoUrl}" /opt/dukan-sathi/app
+          cd /opt/dukan-sathi/app
+          docker build -t dukan-sathi-api:prod .
+
+          cat <<'EOF' > /usr/local/bin/start-dukan-api.sh
+          #!/bin/bash
+          set -euo pipefail
+          ENV_FILE=/opt/dukan-sathi/.env.runtime
+          : > "$ENV_FILE"
+          chmod 600 "$ENV_FILE"
+          aws ssm get-parameters-by-path \
+            --region "${AWS::Region}" \
+            --path "/dukan-sathi/${EnvironmentName}" \
+            --with-decryption \
+            --query "Parameters[].[Name,Value]" \
+            --output text | while IFS=$'\t' read -r NAME VAL; do
+              KEY=$(basename "$NAME")
+              echo "$KEY=$VAL" >> "$ENV_FILE"
+            done
+          docker rm -f dukan-api || true
+          docker run -d --name dukan-api --restart unless-stopped \
+            --env-file "$ENV_FILE" \
+            -p 127.0.0.1:3000:3000 \
+            --log-driver=awslogs \
+            --log-opt awslogs-region="${AWS::Region}" \
+            --log-opt awslogs-group="/dukan-sathi/${EnvironmentName}/api" \
+            --log-opt awslogs-create-group=true \
+            dukan-sathi-api:prod
+          EOF
+          chmod +x /usr/local/bin/start-dukan-api.sh
+
+          PUBLIC_IP=$(curl -s -H "X-aws-ec2-metadata-token: $(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')" http://169.254.169.254/latest/meta-data/public-ipv4 || echo "")
+          NIP_HOST=$(echo "$PUBLIC_IP" | tr '.' '-').nip.io
+          cat <<EOF > /etc/caddy/Caddyfile
+          $NIP_HOST {
+            reverse_proxy 127.0.0.1:3000
+          }
+          :80 {
+            reverse_proxy 127.0.0.1:3000
+          }
+          EOF
+
+          cat <<'EOF' > /etc/systemd/system/caddy.service
+          [Unit]
+          Description=Caddy HTTPS Proxy
+          After=network-online.target
+          [Service]
+          ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl enable --now caddy
+
+Outputs:
+  BackendPublicIp:
+    Value: !GetAtt BackendInstance.PublicIp
+  RdsEndpoint:
+    Value: !GetAtt DatabaseInstance.Endpoint.Address
+  MediaBucketName:
+    Value: !Ref MediaAndBackupBucket
+  LogGroupName:
+    Value: !Ref BackendLogGroup
+  BackendRoleArn:
+    Value: !GetAtt BackendRole.Arn
