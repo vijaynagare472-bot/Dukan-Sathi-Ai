@@ -149,7 +149,7 @@ Resources:
       StorageEncrypted: true
       MultiAZ: false
       PubliclyAccessible: false
-      BackupRetentionPeriod: 7
+      BackupRetentionPeriod: 1
       DeletionProtection: false
       DBName: !Ref DbName
       MasterUsername: !Ref DbMasterUsername
@@ -163,7 +163,7 @@ Resources:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     Properties:
-      BucketName: !Sub 'dukan-sathi-media-${AWS::AccountId}-${AWS::Region}'
+      BucketName: !Sub 'dukan-sathi-${EnvironmentName}-media-${AWS::AccountId}-${AWS::Region}'
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true

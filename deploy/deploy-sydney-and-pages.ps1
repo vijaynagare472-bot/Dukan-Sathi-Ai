@@ -49,6 +49,7 @@ aws cloudformation deploy `
     VpcId=$VpcId `
     BackendSubnetId=$SubnetId `
     DbMasterPassword=$DbPass
+if ($LASTEXITCODE -ne 0) { throw "CloudFormation deploy failed" }
 
 $OutputsJson = aws cloudformation describe-stacks --region $Region --stack-name $StackName --query "Stacks[0].Outputs" --output json | ConvertFrom-Json
 $Out = @{}
