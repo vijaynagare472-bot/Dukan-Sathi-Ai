@@ -593,7 +593,9 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
           <table>
             <thead><tr><th>Title</th><th>Channel</th><th>Status</th><th>Delivered / Clicked</th><th>Action</th></tr></thead>
             <tbody>
-              {notifications.map((n) => (
+              {notifications.length === 0 ? (
+                <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No notifications sent yet.</td></tr>
+              ) : notifications.map((n) => (
                 <tr key={String(n.id)}>
                   <td><strong>{String(n.title)}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(n.body)}</div></td>
                   <td>{String(n.channel)}</td>
@@ -643,7 +645,9 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
           <table>
             <thead><tr><th>Slug</th><th>Lang</th><th>Category</th><th>Title</th><th>Action</th></tr></thead>
             <tbody>
-              {cmsArticles.map((a) => (
+              {cmsArticles.length === 0 ? (
+                <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No CMS articles published yet.</td></tr>
+              ) : cmsArticles.map((a) => (
                 <tr key={String(a.id)}>
                   <td><code>{String(a.slug)}</code></td>
                   <td>{String(a.language)}</td>

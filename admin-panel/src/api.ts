@@ -1,6 +1,8 @@
+const DEFAULT_PROD_API = 'https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1';
+
 export const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ||
-  '/api/v1';
+  (import.meta.env.PROD ? DEFAULT_PROD_API : '/api/v1');
 
 export interface AdminSession {
   accessToken: string;
@@ -63,7 +65,11 @@ export async function apiFetch<T>(
     throw new Error(msg);
   }
   const text = await res.text();
-  return (text ? JSON.parse(text) : {}) as T;
+  if (!text) return {} as T;
+  if (text.trimStart().startsWith('<')) {
+    throw new Error(`Received HTML instead of API JSON from ${API_BASE}${path}`);
+  }
+  return JSON.parse(text) as T;
 }
 
 export async function downloadCsv(entity: string, token: string) {
