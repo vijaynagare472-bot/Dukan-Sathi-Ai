@@ -50,6 +50,12 @@ export class GoogleAuthService extends GoogleTokenVerifier {
       if (!payload || !payload.sub || !payload.email) {
         throw new UnauthorizedException('Google token payload is incomplete.');
       }
+      if (payload.iss !== 'accounts.google.com' && payload.iss !== 'https://accounts.google.com') {
+        throw new UnauthorizedException('Invalid Google token issuer.');
+      }
+      if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+        throw new UnauthorizedException('Google ID token has expired.');
+      }
       if (!payload.email_verified) {
         throw new UnauthorizedException('Google account email is not verified.');
       }

@@ -236,6 +236,21 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     const tokenA = bizA.body.accessToken as string;
     const businessAId = bizA.body.business.id as string;
 
+    // Returning Google user login returns hasBusiness=true + shop profile and supports switch-business
+    const gAReturn = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    expect(gAReturn.body.hasBusiness).toBe(true);
+    expect(gAReturn.body.businesses.length).toBeGreaterThanOrEqual(1);
+
+    const switched = await request(app.getHttpServer())
+      .post('/api/v1/auth/switch-business')
+      .set('Authorization', `Bearer ${gAReturn.body.accessToken}`)
+      .send({ businessId: businessAId })
+      .expect(201);
+    expect(switched.body.activeBusinessId).toBe(businessAId);
+
     // Owner B creates Shop B
     const gB = await request(app.getHttpServer())
       .post('/api/v1/auth/google')
