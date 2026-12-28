@@ -557,6 +557,7 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
   const [nPlan, setNPlan] = useState('ALL');
   const [nCta, setNCta] = useState('');
   const [nSchedule, setNSchedule] = useState('');
+  const [nExpires, setNExpires] = useState('');
   const [nSending, setNSending] = useState(false);
 
   const [cSlug, setCSlug] = useState('privacy-policy');
@@ -578,7 +579,10 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
           priority: nPriority,
           language: nLang,
           ctaTarget: nCta.trim() || undefined,
-          targetSegmentJson: { plan: nPlan },
+          targetSegmentJson: {
+            plan: nPlan,
+            ...(nExpires ? { expiresAt: new Date(nExpires).toISOString() } : {}),
+          },
           scheduledFor: !publishNow && nSchedule ? new Date(nSchedule).toISOString() : undefined,
           publishNow,
         }),
@@ -586,6 +590,7 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
       setNTitle('');
       setNBody('');
       setNSchedule('');
+      setNExpires('');
       await onReload();
       onToast(publishNow ? 'Notification published live!' : nSchedule ? 'Notification scheduled.' : 'Notification saved as draft.');
     } catch (err) {
@@ -624,6 +629,7 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
               </select>
             </label>
             <label className="field"><span>Schedule (Optional)</span><input type="datetime-local" value={nSchedule} onChange={(e) => setNSchedule(e.target.value)} /></label>
+            <label className="field"><span>Auto-Expire (Optional)</span><input type="datetime-local" value={nExpires} onChange={(e) => setNExpires(e.target.value)} /></label>
           </div>
           <div className="row" style={{ marginBottom: 14 }}>
             <button className="btn ghost" type="button" disabled={nSending} onClick={() => void submitNotification(false)}>

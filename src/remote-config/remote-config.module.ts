@@ -319,14 +319,17 @@ export class RemoteConfigService {
     }
   }
 
-  /** Promotes any SCHEDULED revisions, themes, or pages whose scheduledFor <= now. */
+  /** Promotes due SCHEDULED items and expires past-end campaigns/banners/notifications cleanly. */
   async promoteScheduled() {
     const now = new Date();
+    let mutated = false;
+
     const dueRevs = await this.prisma.remoteConfigRevision.findMany({
       where: { status: 'SCHEDULED', scheduledFor: { lte: now } },
       orderBy: { scheduledFor: 'asc' },
     });
     for (const r of dueRevs) {
+      mutated = true;
       await this.prisma.$transaction([
         this.prisma.remoteConfigRevision.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } }),
         this.prisma.remoteConfigRevision.update({ where: { id: r.id }, data: { status: 'PUBLISHED', publishedAt: now } }),
@@ -338,20 +341,51 @@ export class RemoteConfigService {
       orderBy: { scheduledFor: 'asc' },
     });
     for (const t of dueThemes) {
+      mutated = true;
       await this.prisma.$transaction([
         this.prisma.themePreset.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } }),
         this.prisma.themePreset.update({ where: { id: t.id }, data: { status: 'PUBLISHED', publishedAt: now } }),
       ]);
     }
 
-    await this.prisma.dynamicPage.updateMany({
+    const pgRes = await this.prisma.dynamicPage.updateMany({
       where: { status: 'SCHEDULED', scheduledFor: { lte: now } },
       data: { status: 'PUBLISHED', publishedAt: now },
     });
-    await this.prisma.adminNotification.updateMany({
+    if (pgRes.count > 0) mutated = true;
+
+    const dueNotifs = await this.prisma.adminNotification.findMany({
       where: { status: 'SCHEDULED', scheduledFor: { lte: now } },
-      data: { status: 'PUBLISHED', publishedAt: now },
+      select: { id: true },
     });
+    if (dueNotifs.length > 0) {
+      mutated = true;
+      const activeUsers = await this.prisma.user.count({ where: { status: 'ACTIVE' } });
+      await this.prisma.adminNotification.updateMany({
+        where: { id: { in: dueNotifs.map((n) => n.id) } },
+        data: { status: 'PUBLISHED', publishedAt: now, sentCount: activeUsers },
+      });
+    }
+
+    const adPromoted = await this.prisma.adCampaign.updateMany({
+      where: { status: 'SCHEDULED', OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+      data: { status: 'ACTIVE' },
+    });
+    const adExpired = await this.prisma.adCampaign.updateMany({
+      where: { status: 'ACTIVE', endsAt: { lt: now } },
+      data: { status: 'ARCHIVED' },
+    });
+    const banExpired = await this.prisma.notificationBanner.updateMany({
+      where: { isActive: true, endsAt: { lt: now } },
+      data: { isActive: false },
+    });
+    if (adPromoted.count > 0 || adExpired.count > 0 || banExpired.count > 0) {
+      mutated = true;
+    }
+
+    if (mutated) {
+      this.invalidateCache();
+    }
   }
 
   async getPublicBundle(params: { version?: string; lang?: string; plan?: string; role?: string; city?: string; category?: string }) {
@@ -445,6 +479,8 @@ export class RemoteConfigService {
       const seg = (n.targetSegmentJson ?? {}) as Record<string, unknown>;
       const targetPlan = String(seg.plan ?? 'ALL').toUpperCase();
       const targetRole = String(seg.role ?? 'ALL').toUpperCase();
+      const expiresAt = seg.expiresAt ? new Date(String(seg.expiresAt)) : null;
+      if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt < now) return false;
       if (targetPlan !== 'ALL' && targetPlan !== plan) return false;
       if (targetRole !== 'ALL' && targetRole !== role) return false;
       return true;

@@ -907,5 +907,32 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .expect(200);
     expect(adsCsvRes.text).toContain('abVariant');
     expect(adsCsvRes.text).toContain('ctrPercent');
+
+    // F-04 Scheduled Notification Auto-Publisher & Auto-Expiry
+    const schedPast = new Date(Date.now() - 10_000).toISOString();
+    const expiredPast = new Date(Date.now() - 5_000).toISOString();
+    const schedNotif = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ title: 'Scheduled Due', body: 'Auto-published cleanly', scheduledFor: schedPast, publishNow: false })
+      .expect(201);
+    expect(schedNotif.body.status).toBe('SCHEDULED');
+
+    const expNotif = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Expired Alert',
+        body: 'Must not appear',
+        targetSegmentJson: { expiresAt: expiredPast },
+        publishNow: true,
+      })
+      .expect(201);
+
+    const feedAfterSched = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/notifications?lang=en')
+      .expect(200);
+    expect(feedAfterSched.body.some((n: { id: string }) => n.id === schedNotif.body.id)).toBe(true);
+    expect(feedAfterSched.body.some((n: { id: string }) => n.id === expNotif.body.id)).toBe(false);
   });
 });
