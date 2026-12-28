@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/main';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { GoogleTokenVerifier, VerifiedGoogleProfile } from '../src/auth/google.service';
+import { FirebaseTokenVerifier, VerifiedFirebaseProfile } from '../src/auth/firebase.service';
 import { S3Signer } from '../src/media/media.module';
 import { getJwtSecret } from '../src/common/config/jwt-secret';
 
@@ -38,6 +39,19 @@ class MockGoogleVerifier extends GoogleTokenVerifier {
   }
 }
 
+class MockFirebaseVerifier extends FirebaseTokenVerifier {
+  profiles = new Map<string, VerifiedFirebaseProfile>();
+
+  async verifyIdToken(idToken: string): Promise<VerifiedFirebaseProfile> {
+    const hit = this.profiles.get(idToken);
+    if (!hit) throw new UnauthorizedException('Invalid test Firebase token');
+    if (hit.email && !hit.emailVerified && !hit.phone) {
+      throw new UnauthorizedException('Firebase email not verified');
+    }
+    return hit;
+  }
+}
+
 class MockS3Signer extends S3Signer {
   async getUploadUrl(bucket: string, key: string, contentType: string) {
     return `https://${bucket}.s3.ap-south-1.amazonaws.com/${key}?upload=1&ct=${encodeURIComponent(contentType)}`;
@@ -52,6 +66,7 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const mockGoogle = new MockGoogleVerifier();
+  const mockFirebase = new MockFirebaseVerifier();
   const mockS3 = new MockS3Signer();
 
   const razorpayWebhookSecret = 'test_rzp_wh_secret_123456';
@@ -103,6 +118,8 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     })
       .overrideProvider(GoogleTokenVerifier)
       .useValue(mockGoogle)
+      .overrideProvider(FirebaseTokenVerifier)
+      .useValue(mockFirebase)
       .overrideProvider(S3Signer)
       .useValue(mockS3)
       .compile();
@@ -250,6 +267,33 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .send({ businessId: businessAId })
       .expect(201);
     expect(switched.body.activeBusinessId).toBe(businessAId);
+
+    // Firebase Auth ID token verifies, links existing owner email without duplicate error, and returns Shop A session
+    mockFirebase.profiles.set('fb_tok_owner_a', {
+      uid: 'fb_uid_owner_a',
+      email: 'ownera@kirana.in',
+      emailVerified: true,
+      name: 'Rajesh Sharma',
+      picture: 'https://example.com/a.jpg',
+    });
+    mockFirebase.profiles.set('fb_tok_unverified', {
+      uid: 'fb_uid_bad',
+      email: 'bad@kirana.in',
+      emailVerified: false,
+    });
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/firebase')
+      .send({ idToken: 'fb_tok_unverified' })
+      .expect(401);
+
+    const fbReturn = await request(app.getHttpServer())
+      .post('/api/v1/auth/firebase')
+      .send({ idToken: 'fb_tok_owner_a' })
+      .expect(201);
+    expect(fbReturn.body.hasBusiness).toBe(true);
+    expect(fbReturn.body.activeBusinessId).toBe(businessAId);
+    expect(fbReturn.body.accessToken).toBeTruthy();
+    expect(fbReturn.body.refreshToken).toBeTruthy();
 
     // Owner B creates Shop B
     const gB = await request(app.getHttpServer())

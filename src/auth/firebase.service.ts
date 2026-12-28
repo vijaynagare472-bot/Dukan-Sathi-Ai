@@ -1,21 +1,52 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { initializeApp, cert, App } from 'firebase-admin/app';
-import { getAuth, Auth } from 'firebase-admin/auth';
+import { App, cert, getApps, initializeApp } from 'firebase-admin/app';
+import { Auth, getAuth } from 'firebase-admin/auth';
+
+export interface VerifiedFirebaseProfile {
+  uid: string;
+  phone?: string;
+  email?: string;
+  emailVerified: boolean;
+  name?: string;
+  picture?: string;
+}
+
+export abstract class FirebaseTokenVerifier {
+  abstract verifyIdToken(idToken: string): Promise<VerifiedFirebaseProfile>;
+}
 
 @Injectable()
-export class FirebaseService {
-  private app: App | null = null;
+export class FirebaseService extends FirebaseTokenVerifier {
+  private readonly app: App | null = null;
+  private readonly checkRevoked: boolean = false;
 
   constructor(config: ConfigService) {
-    const projectId = config.get<string>('FIREBASE_PROJECT_ID');
-    const clientEmail = config.get<string>('FIREBASE_CLIENT_EMAIL');
-    const privateKey = config.get<string>('FIREBASE_PRIVATE_KEY')?.replace(/\\n/g, '\n');
+    super();
+    const projectId = (config.get<string>('FIREBASE_PROJECT_ID') ?? '').trim();
+    const clientEmail = (config.get<string>('FIREBASE_CLIENT_EMAIL') ?? '').trim();
+    const privateKey = (config.get<string>('FIREBASE_PRIVATE_KEY') ?? '')
+      .replace(/\\n/g, '\n')
+      .trim();
 
-    if (projectId && clientEmail && privateKey) {
-      this.app = initializeApp({
-        credential: cert({ projectId, clientEmail, privateKey }),
-      });
+    if (projectId) {
+      const existing = getApps().find((a) => a.name === 'dukan-firebase-auth');
+      if (existing) {
+        this.app = existing;
+      } else if (clientEmail && privateKey) {
+        this.app = initializeApp(
+          { credential: cert({ projectId, clientEmail, privateKey }), projectId },
+          'dukan-firebase-auth',
+        );
+        this.checkRevoked = true;
+      } else {
+        // Public JWKS verification against Google's Firebase X.509 certificates for `projectId`
+        this.app = initializeApp({ projectId }, 'dukan-firebase-auth');
+      }
     }
   }
 
@@ -23,17 +54,36 @@ export class FirebaseService {
     return this.app !== null;
   }
 
-  async verifyIdToken(idToken: string): Promise<{ uid: string; phone?: string; email?: string; name?: string }> {
+  async verifyIdToken(idToken: string): Promise<VerifiedFirebaseProfile> {
     if (!this.app) {
-      throw new Error('Firebase not configured (set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY)');
+      throw new ServiceUnavailableException(
+        'Firebase Auth is not configured on backend (set FIREBASE_PROJECT_ID).',
+      );
     }
-    const auth: Auth = getAuth(this.app);
-    const decoded = await auth.verifyIdToken(idToken);
-    return {
-      uid: decoded.uid,
-      phone: decoded.phone_number,
-      email: decoded.email,
-      name: decoded.name,
-    };
+    try {
+      const auth: Auth = getAuth(this.app);
+      const decoded = await auth.verifyIdToken(idToken, this.checkRevoked);
+      if (!decoded.uid) {
+        throw new UnauthorizedException('Firebase token missing uid.');
+      }
+      const email = decoded.email?.toLowerCase();
+      const emailVerified = decoded.email_verified === true;
+      if (email && !emailVerified && !decoded.phone_number) {
+        throw new UnauthorizedException('Firebase account email is not verified.');
+      }
+      return {
+        uid: decoded.uid,
+        phone: decoded.phone_number,
+        email,
+        emailVerified,
+        name: typeof decoded.name === 'string' ? decoded.name : undefined,
+        picture: typeof decoded.picture === 'string' ? decoded.picture : undefined,
+      };
+    } catch (err) {
+      if (err instanceof UnauthorizedException || err instanceof ServiceUnavailableException) {
+        throw err;
+      }
+      throw new UnauthorizedException('Invalid or expired Firebase ID token.');
+    }
   }
 }

@@ -5,7 +5,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { FirebaseService } from './firebase.service';
+import { FirebaseService, FirebaseTokenVerifier } from './firebase.service';
 import { GoogleAuthService, GoogleTokenVerifier } from './google.service';
 import { AuditModule } from '../common/audit/audit.module';
 import { getJwtSecret } from '../common/config/jwt-secret';
@@ -27,6 +27,7 @@ import { getJwtSecret } from '../common/config/jwt-secret';
     AuthService,
     JwtStrategy,
     FirebaseService,
+    { provide: FirebaseTokenVerifier, useExisting: FirebaseService },
     GoogleAuthService,
     { provide: GoogleTokenVerifier, useExisting: GoogleAuthService },
   ],

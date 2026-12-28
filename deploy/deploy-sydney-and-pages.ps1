@@ -105,6 +105,7 @@ $Params = @{
   'JWT_EXPIRES_IN' = '15m'
   'REFRESH_TOKEN_DAYS' = '30'
   'CORS_ORIGINS' = "$PagesOrigin"
+  'FIREBASE_PROJECT_ID' = 'dukaan-saathi-4df36'
   'GOOGLE_CLIENT_ID' = $GoogleWebClientId
   'RAZORPAY_KEY_ID' = $RazorpayKeyId
 }

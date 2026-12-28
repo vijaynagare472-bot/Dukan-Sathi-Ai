@@ -14,7 +14,7 @@ import { AuditService } from '../common/audit/audit.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { CreateBusinessDto } from './dto/create-business.dto';
-import { FirebaseService } from './firebase.service';
+import { FirebaseTokenVerifier } from './firebase.service';
 import { GoogleTokenVerifier } from './google.service';
 
 @Injectable()
@@ -24,7 +24,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AuditService,
-    private readonly firebase: FirebaseService,
+    private readonly firebase: FirebaseTokenVerifier,
     private readonly google: GoogleTokenVerifier,
   ) {}
 
@@ -298,20 +298,39 @@ export class AuthService {
 
   async firebaseLogin(idToken: string, meta?: { ip?: string; userAgent?: string }) {
     const decoded = await this.firebase.verifyIdToken(idToken);
+    const verifiedEmail = decoded.emailVerified ? decoded.email : undefined;
     let user = await this.prisma.user.findFirst({
-      where: { OR: [{ firebaseUid: decoded.uid }, ...(decoded.phone ? [{ phone: decoded.phone }] : [])] },
+      where: {
+        OR: [
+          { firebaseUid: decoded.uid },
+          ...(verifiedEmail ? [{ email: verifiedEmail }] : []),
+          ...(decoded.phone ? [{ phone: decoded.phone }] : []),
+        ],
+      },
     });
     if (!user) {
       user = await this.prisma.user.create({
         data: {
           firebaseUid: decoded.uid,
           phone: decoded.phone,
-          email: decoded.email?.toLowerCase(),
-          displayName: decoded.name ?? decoded.phone ?? decoded.uid,
+          email: verifiedEmail,
+          displayName: decoded.name ?? verifiedEmail?.split('@')[0] ?? decoded.phone ?? decoded.uid,
+          avatarUrl: decoded.picture,
         },
       });
-    } else if (!user.firebaseUid) {
-      user = await this.prisma.user.update({ where: { id: user.id }, data: { firebaseUid: decoded.uid } });
+    } else {
+      if (user.status !== 'ACTIVE') {
+        throw new ForbiddenException('Account is disabled.');
+      }
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          firebaseUid: user.firebaseUid ?? decoded.uid,
+          email: user.email ?? verifiedEmail,
+          displayName: user.displayName || decoded.name,
+          avatarUrl: decoded.picture || user.avatarUrl,
+        },
+      });
     }
 
     const membership = await this.prisma.businessMember.findFirst({
@@ -325,7 +344,7 @@ export class AuthService {
       action: 'LOGIN',
       entityType: 'User',
       entityId: user.id,
-      after: { provider: 'firebase' },
+      after: { provider: 'firebase', email: user.email },
     });
 
     return this.issueSession(user, membership?.businessId ?? null, membership?.role ?? null, meta);
