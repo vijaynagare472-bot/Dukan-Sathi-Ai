@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   CanActivate,
   Controller,
@@ -19,6 +20,7 @@ import { ConfigService } from '@nestjs/config';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
 
 @Injectable()
@@ -264,7 +266,10 @@ export class AdminService {
     });
   }
 
-  async updateUserStatus(id: string, dto: UpdateUserStatusDto) {
+  async updateUserStatus(id: string, dto: UpdateUserStatusDto, actorUserId?: string) {
+    if (actorUserId && actorUserId === id && (dto.status !== 'ACTIVE' || dto.isSuperAdmin === false)) {
+      throw new BadRequestException('Cannot disable or demote your own Super Admin account.');
+    }
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('User not found');
     return this.prisma.user.update({
@@ -538,8 +543,8 @@ export class AdminController {
   }
 
   @Patch('users/:id/status')
-  updateUser(@Param('id') id: string, @Body() dto: UpdateUserStatusDto) {
-    return this.admin.updateUserStatus(id, dto);
+  updateUser(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpdateUserStatusDto) {
+    return this.admin.updateUserStatus(id, dto, actor.userId);
   }
 
   @Get('staff')

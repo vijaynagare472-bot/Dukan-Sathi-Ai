@@ -301,16 +301,20 @@ export default function App() {
                     <td>{u.isSuperAdmin ? 'SUPER ADMIN' : 'USER'}</td>
                     <td><span className={`badge ${u.status === 'ACTIVE' ? '' : 'off'}`}>{String(u.status)}</span></td>
                     <td>
-                      <button
-                        className="btn ghost"
-                        onClick={async () => {
-                          const next = u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
-                          await apiFetch(`/admin/users/${u.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: next }) }, session.accessToken);
-                          void loadTab('users', session);
-                        }}
-                      >
-                        Toggle Status
-                      </button>
+                      {String(u.id) === session.user.id ? (
+                        <span style={{ color: 'var(--muted)', fontSize: 12.5 }}>Current Admin</span>
+                      ) : (
+                        <button
+                          className="btn ghost"
+                          onClick={async () => {
+                            const next = u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+                            await apiFetch(`/admin/users/${u.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: next }) }, session.accessToken);
+                            void loadTab('users', session);
+                          }}
+                        >
+                          {u.status === 'ACTIVE' ? 'Disable' : 'Activate'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
