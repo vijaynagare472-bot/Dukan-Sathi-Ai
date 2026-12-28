@@ -188,10 +188,19 @@ export class SyncService {
           const rawPayments = Array.isArray(p.payments)
             ? p.payments
             : (Array.isArray(p.payBreakdown) ? p.payBreakdown : undefined);
+          const normMethod = (m: unknown): string => {
+            const up = String(m ?? 'CASH').trim().toUpperCase();
+            if (up === 'UDHAR') return 'CREDIT';
+            if (['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CREDIT', 'OTHER'].includes(up)) return up;
+            return 'OTHER';
+          };
           const mappedPayments = Array.isArray(rawPayments)
             ? (rawPayments as Array<Record<string, unknown>>).map((part) => ({
-                method: String(part.method ?? 'CASH').toUpperCase(),
+                method: normMethod(part.method),
                 amount: Number(part.amount ?? 0),
+                ...(part.cashBreakdown && typeof part.cashBreakdown === 'object'
+                  ? { cashBreakdown: part.cashBreakdown as Record<string, number> }
+                  : {}),
               }))
             : undefined;
           const sale = await this.sales.create(actor, {
@@ -203,8 +212,8 @@ export class SyncService {
             items,
             payments: mappedPayments as never,
             paymentMethod: p.paymentMethod
-              ? String(p.paymentMethod).toUpperCase()
-              : (p.method ? String(p.method).toUpperCase() : undefined),
+              ? normMethod(p.paymentMethod)
+              : (p.method ? normMethod(p.method) : undefined),
             paidAmount: p.paidAmount !== undefined
               ? Number(p.paidAmount)
               : (p.paid !== undefined ? Number(p.paid) : undefined),
@@ -217,6 +226,35 @@ export class SyncService {
             note: p.note ? String(p.note) : undefined,
           });
           serverId = sale.id;
+        } else if (kind === 'PURCHASE' || kind === 'STOCK_ADJUST') {
+          const pid = await this.resolveProductId(
+            actor.businessId,
+            String(p.productId ?? p.productClientUuid ?? ''),
+          );
+          if (!pid) throw new Error('Product not resolved for stock sync');
+          const delta = Number(p.delta ?? p.qty ?? 0);
+          const rawReason = String(p.type ?? '').toUpperCase();
+          const reason: 'ADJUSTMENT' | 'WASTAGE' = rawReason.includes('WAST') || rawReason.includes('DAMAGE') ? 'WASTAGE' : 'ADJUSTMENT';
+          const updatedProd = await this.products.adjustStock(
+            actor,
+            pid,
+            delta,
+            reason,
+            p.note ? String(p.note) : undefined,
+          );
+          serverId = updatedProd.id;
+        } else if (kind === 'SALE_CANCEL') {
+          const saleRef = String(p.saleClientUuid ?? op.clientUuid ?? p.saleId ?? '');
+          const saleRow = await this.prisma.sale.findFirst({
+            where: {
+              businessId: actor.businessId,
+              OR: [{ clientUuid: saleRef }, { id: saleRef }],
+            },
+          });
+          if (saleRow && saleRow.status !== 'CANCELLED') {
+            await this.sales.cancel(actor, saleRow.id);
+          }
+          serverId = saleRow?.id;
         } else {
           throw new Error(`Unsupported sync entityType: ${op.entityType}`);
         }

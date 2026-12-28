@@ -70,7 +70,27 @@ export class ProductsService {
       const existing = await this.prisma.product.findFirst({
         where: { businessId: actor.businessId, clientUuid: dto.clientUuid },
       });
-      if (existing) return existing;
+      if (existing) {
+        return this.prisma.product.update({
+          where: { id: existing.id },
+          data: {
+            name: dto.name,
+            categoryId: resolvedCatId ?? existing.categoryId,
+            unit: dto.unit ?? existing.unit,
+            hsn: dto.hsn !== undefined ? dto.hsn : existing.hsn,
+            barcode: dto.barcode !== undefined ? dto.barcode : existing.barcode,
+            purchasePrice: dto.purchasePrice ?? existing.purchasePrice,
+            sellingPrice: dto.sellingPrice ?? existing.sellingPrice,
+            taxPercent: dto.taxPercent ?? existing.taxPercent,
+            minStockLevel: dto.minStockLevel ?? existing.minStockLevel,
+            ...(dto.photoUrl !== undefined ? { photoUrl: dto.photoUrl } : {}),
+            ...(dto.photoPreset !== undefined ? { photoPreset: dto.photoPreset } : {}),
+            isActive: true,
+            deletedAt: null,
+            syncVersion: { increment: 1 },
+          },
+        });
+      }
     }
 
     const product = await this.prisma.$transaction(async (tx) => {

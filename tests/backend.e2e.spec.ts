@@ -432,6 +432,79 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     expect(syncPull.body.products.length).toBeGreaterThanOrEqual(2);
     expect(syncPull.body.expenses.length).toBe(1);
 
+    // Verify Product edit sync, Purchase stock-in, Stock adjust, UDHAR split sale & SALE_CANCEL
+    const syncEnh = await request(app.getHttpServer())
+      .post('/api/v1/sync/push')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        operations: [
+          {
+            opId: 'op-prod-upd',
+            idempotencyKey: 'sync-prod-upd-1',
+            entityType: 'PRODUCT',
+            clientUuid: 'prod-uuid-2',
+            payload: { name: 'Sugar 1kg Refined', sell_price: 52, unit: 'kg', gst_rate: 5 },
+          },
+          {
+            opId: 'op-purch-1',
+            idempotencyKey: 'sync-purch-1',
+            entityType: 'PURCHASE',
+            clientUuid: 'prod-uuid-2',
+            payload: { productClientUuid: 'prod-uuid-2', delta: 15, unitCost: 42, note: 'Metro Wholesale' },
+          },
+          {
+            opId: 'op-adj-1',
+            idempotencyKey: 'sync-adj-1',
+            entityType: 'STOCK_ADJUST',
+            clientUuid: 'prod-uuid-2',
+            payload: { productClientUuid: 'prod-uuid-2', delta: -2, type: 'DAMAGE', note: 'torn bag' },
+          },
+          {
+            opId: 'op-cust-2',
+            idempotencyKey: 'sync-cust-2',
+            entityType: 'CUSTOMER',
+            clientUuid: 'cust-uuid-2',
+            payload: { clientUuid: 'cust-uuid-2', name: 'Mohan Kirana', mobile: '9888877777' },
+          },
+          {
+            opId: 'op-sale-udhar',
+            idempotencyKey: 'sync-sale-udhar-1',
+            entityType: 'SALE',
+            clientUuid: 'sale-uuid-udhar-1',
+            payload: {
+              customerClientUuid: 'cust-uuid-2',
+              paymentMethod: 'SPLIT',
+              paidAmount: 4,
+              taxInclusive: true,
+              items: [{ productClientUuid: 'prod-uuid-2', quantity: 2, unitPrice: 52 }],
+              payments: [
+                { method: 'CASH', amount: 4 },
+                { method: 'UDHAR', amount: 100 },
+              ],
+            },
+          },
+        ],
+      })
+      .expect(201);
+    expect(syncEnh.body.applied).toBe(5);
+    expect(syncEnh.body.failed).toBe(0);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/sync/push')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        operations: [
+          {
+            opId: 'op-sale-cancel',
+            idempotencyKey: 'sync-sale-cancel-1',
+            entityType: 'SALE_CANCEL',
+            clientUuid: 'sale-uuid-udhar-1',
+            payload: { saleClientUuid: 'sale-uuid-udhar-1' },
+          },
+        ],
+      })
+      .expect(201);
+
     // Sales UPI verification + Razorpay webhook
     const upiOrder = await request(app.getHttpServer())
       .post('/api/v1/sales/upi-qr')
