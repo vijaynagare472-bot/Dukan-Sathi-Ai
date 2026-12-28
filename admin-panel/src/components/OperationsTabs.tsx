@@ -553,6 +553,11 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
   const [nBody, setNBody] = useState('');
   const [nChannel, setNChannel] = useState('IN_APP');
   const [nPriority, setNPriority] = useState('NORMAL');
+  const [nLang, setNLang] = useState('ALL');
+  const [nPlan, setNPlan] = useState('ALL');
+  const [nCta, setNCta] = useState('');
+  const [nSchedule, setNSchedule] = useState('');
+  const [nSending, setNSending] = useState(false);
 
   const [cSlug, setCSlug] = useState('privacy-policy');
   const [cCat, setCCat] = useState('LEGAL');
@@ -560,55 +565,108 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
   const [cTitle, setCTitle] = useState('Privacy Policy');
   const [cBody, setCBody] = useState('# Dukan Saathi Privacy\nYour shop data belongs to you.');
 
+  const submitNotification = async (publishNow: boolean) => {
+    if (!nTitle.trim() || !nBody.trim() || nSending) return;
+    setNSending(true);
+    try {
+      await apiFetch('/admin/notifications', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: nTitle.trim(),
+          body: nBody.trim(),
+          channel: nChannel,
+          priority: nPriority,
+          language: nLang,
+          ctaTarget: nCta.trim() || undefined,
+          targetSegmentJson: { plan: nPlan },
+          scheduledFor: !publishNow && nSchedule ? new Date(nSchedule).toISOString() : undefined,
+          publishNow,
+        }),
+      }, token);
+      setNTitle('');
+      setNBody('');
+      setNSchedule('');
+      await onReload();
+      onToast(publishNow ? 'Notification published live!' : nSchedule ? 'Notification scheduled.' : 'Notification saved as draft.');
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setNSending(false);
+    }
+  };
+
   return (
     <div>
       <div className="panel">
         <h3 className="section-title">Notification & Announcement Center</h3>
         <form
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
-            try {
-              await apiFetch('/admin/notifications', {
-                method: 'POST',
-                body: JSON.stringify({ title: nTitle, body: nBody, channel: nChannel, priority: nPriority, publishNow: true }),
-              }, token);
-              setNTitle('');
-              setNBody('');
-              await onReload();
-              onToast('Notification published.');
-            } catch (err) {
-              onToast((err as Error).message);
-            }
+            void submitNotification(true);
           }}
-          className="form-grid"
-          style={{ marginBottom: 14 }}
         >
-          <label className="field"><span>Title</span><input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} /></label>
-          <label className="field"><span>Message Body</span><input required value={nBody} onChange={(e) => setNBody(e.target.value)} /></label>
-          <label className="field"><span>Channel</span><select value={nChannel} onChange={(e) => setNChannel(e.target.value)}><option value="IN_APP">IN_APP</option><option value="ANNOUNCEMENT">ANNOUNCEMENT</option><option value="PUSH">PUSH</option></select></label>
-          <label className="field"><span>Priority</span><select value={nPriority} onChange={(e) => setNPriority(e.target.value)}><option value="NORMAL">NORMAL</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select></label>
-          <div style={{ display: 'flex', alignItems: 'end' }}><button className="btn" type="submit"><Send size={14} /> Send Now</button></div>
+          <div className="form-grid" style={{ marginBottom: 10 }}>
+            <label className="field"><span>Title</span><input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} /></label>
+            <label className="field"><span>Message Body</span><input required value={nBody} onChange={(e) => setNBody(e.target.value)} /></label>
+            <label className="field"><span>Channel</span><select value={nChannel} onChange={(e) => setNChannel(e.target.value)}><option value="IN_APP">IN_APP</option><option value="ANNOUNCEMENT">ANNOUNCEMENT</option><option value="PUSH">PUSH</option></select></label>
+            <label className="field"><span>Priority</span><select value={nPriority} onChange={(e) => setNPriority(e.target.value)}><option value="NORMAL">NORMAL</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select></label>
+            <label className="field"><span>Language</span><select value={nLang} onChange={(e) => setNLang(e.target.value)}><option value="ALL">ALL</option><option value="en">English (en)</option><option value="hi">Hindi (hi)</option><option value="mr">Marathi (mr)</option></select></label>
+            <label className="field"><span>Target Plan</span><select value={nPlan} onChange={(e) => setNPlan(e.target.value)}><option value="ALL">ALL PLANS</option><option value="FREE">FREE</option><option value="STARTER">STARTER</option><option value="PRO">PRO</option><option value="PREMIUM_AI">PREMIUM_AI</option></select></label>
+            <label className="field">
+              <span>Tap Destination</span>
+              <select value={nCta} onChange={(e) => setNCta(e.target.value)}>
+                <option value="">None (Inbox read)</option>
+                <option value="/new-bill">/new-bill (New Bill)</option>
+                <option value="/khata">/khata (Udhar Khata)</option>
+                <option value="/products">/products (Stock)</option>
+                <option value="/reports">/reports (Reports)</option>
+                <option value="/support">/support (Help & Guides)</option>
+              </select>
+            </label>
+            <label className="field"><span>Schedule (Optional)</span><input type="datetime-local" value={nSchedule} onChange={(e) => setNSchedule(e.target.value)} /></label>
+          </div>
+          <div className="row" style={{ marginBottom: 14 }}>
+            <button className="btn ghost" type="button" disabled={nSending} onClick={() => void submitNotification(false)}>
+              {nSchedule ? 'Schedule' : 'Save Draft'}
+            </button>
+            <button className="btn" type="submit" disabled={nSending}><Send size={14} /> {nSending ? 'Sending...' : 'Send Now'}</button>
+          </div>
         </form>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Title</th><th>Channel</th><th>Status</th><th>Delivered / Clicked</th><th>Action</th></tr></thead>
+            <thead><tr><th>Title & Target</th><th>Channel / Priority</th><th>Lang</th><th>Status</th><th>Sent / Clicks</th><th>Actions</th></tr></thead>
             <tbody>
               {notifications.length === 0 ? (
-                <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No notifications sent yet.</td></tr>
-              ) : notifications.map((n) => (
-                <tr key={String(n.id)}>
-                  <td><strong>{String(n.title)}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(n.body)}</div></td>
-                  <td>{String(n.channel)}</td>
-                  <td><span className={`badge ${n.status === 'PUBLISHED' ? '' : 'warn'}`}>{String(n.status)}</span></td>
-                  <td>{String(n.deliveredCount ?? 0)} / {String(n.clickedCount ?? 0)}</td>
-                  <td>
-                    <button className="btn danger sm" onClick={() => onConfirm('Delete Notification', 'Delete this notification?', async () => {
-                      await apiFetch(`/admin/notifications/${String(n.id)}`, { method: 'DELETE' }, token);
-                      await onReload();
-                    })}><Trash2 size={13} /></button>
-                  </td>
-                </tr>
-              ))}
+                <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>No notifications sent yet.</td></tr>
+              ) : notifications.map((n) => {
+                const seg = (n.targetSegmentJson ?? {}) as Rec;
+                return (
+                  <tr key={String(n.id)}>
+                    <td>
+                      <strong>{String(n.title)}</strong>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(n.body)}</div>
+                      {Boolean(seg.plan) && String(seg.plan) !== 'ALL' ? <span className="badge info">Plan: {String(seg.plan)}</span> : null}
+                    </td>
+                    <td>{String(n.channel)} • <span className={`badge ${n.priority === 'URGENT' ? 'off' : n.priority === 'HIGH' ? 'warn' : 'info'}`}>{String(n.priority)}</span></td>
+                    <td>{String(n.language ?? 'ALL')}</td>
+                    <td><span className={`badge ${n.status === 'PUBLISHED' ? '' : 'warn'}`}>{String(n.status)}</span></td>
+                    <td>{String(n.sentCount ?? 0)} / {String(n.clickCount ?? 0)}</td>
+                    <td className="row">
+                      {n.status !== 'PUBLISHED' && (
+                        <button className="btn sm" onClick={async () => {
+                          await apiFetch(`/admin/notifications/${String(n.id)}/publish`, { method: 'POST' }, token);
+                          await onReload();
+                          onToast('Notification published.');
+                        }}>Publish</button>
+                      )}
+                      <button className="btn danger sm" onClick={() => onConfirm('Delete Notification', 'Delete this notification?', async () => {
+                        await apiFetch(`/admin/notifications/${String(n.id)}`, { method: 'DELETE' }, token);
+                        await onReload();
+                      })}><Trash2 size={13} /></button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

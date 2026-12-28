@@ -155,7 +155,12 @@ export class TelemetryDto {
 
 @Injectable()
 export class RemoteConfigService {
+  private readonly bundleCache = new Map<string, { expiresAt: number; payload: unknown }>();
   constructor(private readonly prisma: PrismaService) {}
+
+  invalidateCache() {
+    this.bundleCache.clear();
+  }
 
   validateDestination(dest?: string | null) {
     if (!dest) return;
@@ -349,11 +354,18 @@ export class RemoteConfigService {
     });
   }
 
-  async getPublicBundle(params: { version?: string; lang?: string; plan?: string; city?: string; category?: string }) {
+  async getPublicBundle(params: { version?: string; lang?: string; plan?: string; role?: string; city?: string; category?: string }) {
     await this.ensureSeedDefaults();
     await this.promoteScheduled();
     const now = new Date();
     const lang = (params.lang || 'en').toLowerCase();
+    const plan = (params.plan || 'FREE').toUpperCase();
+    const role = (params.role || 'OWNER').toUpperCase();
+    const cacheKey = `${lang}|${plan}|${role}`;
+    const hit = this.bundleCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.payload;
+    }
 
     const [revision, theme, features, banners, placements, pages, versionCfg, notifications, plans, cms] = await Promise.all([
       this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } }),
@@ -421,7 +433,16 @@ export class RemoteConfigService {
         campaign: p.campaign,
       }));
 
-    return {
+    const filteredNotifications = notifications.filter((n) => {
+      const seg = (n.targetSegmentJson ?? {}) as Record<string, unknown>;
+      const targetPlan = String(seg.plan ?? 'ALL').toUpperCase();
+      const targetRole = String(seg.role ?? 'ALL').toUpperCase();
+      if (targetPlan !== 'ALL' && targetPlan !== plan) return false;
+      if (targetRole !== 'ALL' && targetRole !== role) return false;
+      return true;
+    });
+
+    const bundle = {
       version: revision?.version ?? 1,
       publishedAt: revision?.publishedAt ?? new Date().toISOString(),
       config: revision?.configJson ?? DEFAULT_REMOTE_CONFIG,
@@ -433,10 +454,17 @@ export class RemoteConfigService {
       adPlacements: activePlacements,
       pages,
       appVersion: versionCfg,
-      notifications,
+      notifications: filteredNotifications,
       plans,
       cms,
     };
+    this.bundleCache.set(cacheKey, { expiresAt: Date.now() + 15_000, payload: bundle });
+    return bundle;
+  }
+
+  async getNotifications(params: { lang?: string; plan?: string; role?: string }) {
+    const bundle = (await this.getPublicBundle(params)) as { notifications: unknown[] };
+    return bundle.notifications;
   }
 
   async getPageBySlug(slug: string) {
@@ -493,10 +521,21 @@ export class RemoteConfigController {
     @Query('version') version?: string,
     @Query('lang') lang?: string,
     @Query('plan') plan?: string,
+    @Query('role') role?: string,
     @Query('city') city?: string,
     @Query('category') category?: string,
   ) {
-    return this.rc.getPublicBundle({ version, lang, plan, city, category });
+    return this.rc.getPublicBundle({ version, lang, plan, role, city, category });
+  }
+
+  @Get('notifications')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  notifications(
+    @Query('lang') lang?: string,
+    @Query('plan') plan?: string,
+    @Query('role') role?: string,
+  ) {
+    return this.rc.getNotifications({ lang, plan, role });
   }
 
   @Get('pages/:slug')

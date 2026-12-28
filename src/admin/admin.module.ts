@@ -20,7 +20,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
-import { DEFAULT_FEATURES, RemoteConfigModule } from '../remote-config/remote-config.module';
+import { DEFAULT_FEATURES, RemoteConfigModule, RemoteConfigService } from '../remote-config/remote-config.module';
 import { SuperAdminGuard } from './super-admin.guard';
 
 export class UpdateUserStatusDto {
@@ -230,6 +230,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly remoteConfig: RemoteConfigService,
   ) {}
 
   async overview() {
@@ -463,8 +464,8 @@ export class AdminService {
     return this.prisma.notificationBanner.findMany({ orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }] });
   }
 
-  createBanner(dto: UpsertBannerDto) {
-    return this.prisma.notificationBanner.create({
+  async createBanner(dto: UpsertBannerDto) {
+    const res = await this.prisma.notificationBanner.create({
       data: {
         title: dto.title,
         subtitle: dto.subtitle ?? '',
@@ -482,10 +483,12 @@ export class AdminService {
         isActive: dto.isActive ?? true,
       },
     });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
-  updateBanner(id: string, dto: UpsertBannerDto) {
-    return this.prisma.notificationBanner.update({
+  async updateBanner(id: string, dto: UpsertBannerDto) {
+    const res = await this.prisma.notificationBanner.update({
       where: { id },
       data: {
         title: dto.title,
@@ -504,23 +507,29 @@ export class AdminService {
         isActive: dto.isActive ?? true,
       },
     });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
-  deleteBanner(id: string) {
-    return this.prisma.notificationBanner.delete({ where: { id } });
+  async deleteBanner(id: string) {
+    const res = await this.prisma.notificationBanner.delete({ where: { id } });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
-  toggleBanner(id: string, isActive: boolean) {
-    return this.prisma.notificationBanner.update({ where: { id }, data: { isActive } });
+  async toggleBanner(id: string, isActive: boolean) {
+    const res = await this.prisma.notificationBanner.update({ where: { id }, data: { isActive } });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
   listAppVersions() {
     return this.prisma.appVersionConfig.findMany();
   }
 
-  upsertAppVersion(platform: string, dto: UpsertAppVersionDto) {
+  async upsertAppVersion(platform: string, dto: UpsertAppVersionDto) {
     const key = platform.trim().toUpperCase();
-    return this.prisma.appVersionConfig.upsert({
+    const res = await this.prisma.appVersionConfig.upsert({
       where: { platform: key },
       update: {
         minVersion: dto.minVersion,
@@ -538,6 +547,8 @@ export class AdminService {
         releaseNotes: dto.releaseNotes ?? '',
       },
     });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
   async listFeatures() {
@@ -560,8 +571,8 @@ export class AdminService {
     return { seeded: DEFAULT_FEATURES.length };
   }
 
-  upsertFeature(dto: UpsertFeatureFlagDto) {
-    return this.prisma.featureFlag.upsert({
+  async upsertFeature(dto: UpsertFeatureFlagDto) {
+    const res = await this.prisma.featureFlag.upsert({
       where: { featureId: dto.featureId },
       update: {
         featureName: dto.featureName,
@@ -595,6 +606,8 @@ export class AdminService {
         subscriptionRequirement: dto.subscriptionRequirement ?? 'FREE',
       },
     });
+    this.remoteConfig.invalidateCache();
+    return res;
   }
 
   async systemHealth() {

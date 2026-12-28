@@ -807,8 +807,43 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     await request(app.getHttpServer())
       .post('/api/v1/admin/notifications')
       .set('Authorization', `Bearer ${adminTok}`)
-      .send({ title: 'New Release', body: 'Enjoy faster PDF sharing', publishNow: true })
+      .send({ title: 'Unsafe Notif', body: 'Blocked', ctaTarget: 'javascript:alert(1)', publishNow: true })
+      .expect(400);
+
+    const notifRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'New Release',
+        body: 'Enjoy faster PDF sharing',
+        priority: 'URGENT',
+        language: 'hi',
+        ctaTarget: '/new-bill',
+        targetSegmentJson: { plan: 'FREE' },
+        publishNow: true,
+      })
       .expect(201);
+
+    const notifFeedHi = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/notifications?lang=hi&plan=FREE')
+      .expect(200);
+    expect(notifFeedHi.body.some((n: { id: string }) => n.id === notifRes.body.id)).toBe(true);
+
+    const notifFeedPro = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/notifications?lang=hi&plan=PRO')
+      .expect(200);
+    expect(notifFeedPro.body.some((n: { id: string }) => n.id === notifRes.body.id)).toBe(false);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/remote-config/telemetry')
+      .send({ kind: 'notification', id: notifRes.body.id, event: 'click' })
+      .expect(201);
+    const notifAdmin = await request(app.getHttpServer())
+      .get('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    const clickedNotif = notifAdmin.body.find((n: { id: string }) => n.id === notifRes.body.id);
+    expect(clickedNotif.clickCount).toBe(1);
 
     await request(app.getHttpServer())
       .post('/api/v1/admin/features/emergency-kill-switch')

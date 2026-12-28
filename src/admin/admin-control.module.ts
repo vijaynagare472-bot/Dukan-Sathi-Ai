@@ -713,6 +713,7 @@ export class AdminControlService {
     });
 
     await this.logAction(actorId, status === 'PUBLISHED' ? 'PUBLISH_REMOTE_CONFIG' : 'SAVE_REMOTE_DRAFT', 'RemoteConfigRevision', created.id, null, { version: nextVersion, status });
+    this.remoteConfig.invalidateCache();
     return created;
   }
 
@@ -727,6 +728,7 @@ export class AdminControlService {
       });
     });
     await this.logAction(actorId, 'PUBLISH_REMOTE_CONFIG', 'RemoteConfigRevision', id, null, { version: rev.version });
+    this.remoteConfig.invalidateCache();
     return updated;
   }
 
@@ -787,6 +789,7 @@ export class AdminControlService {
       : await this.prisma.dynamicPage.create({ data });
 
     await this.logAction(actorId, id ? 'UPDATE_PAGE' : 'CREATE_PAGE', 'DynamicPage', page.id, null, { slug, status });
+    this.remoteConfig.invalidateCache();
     return page;
   }
 
@@ -816,6 +819,7 @@ export class AdminControlService {
   async deletePage(actorId: string, id: string) {
     await this.prisma.dynamicPage.delete({ where: { id } });
     await this.logAction(actorId, 'DELETE_PAGE', 'DynamicPage', id);
+    this.remoteConfig.invalidateCache();
     return { deleted: true };
   }
 
@@ -855,12 +859,14 @@ export class AdminControlService {
       ? await this.prisma.adCampaign.update({ where: { id }, data })
       : await this.prisma.adCampaign.create({ data });
     await this.logAction(actorId, id ? 'UPDATE_AD' : 'CREATE_AD', 'AdCampaign', ad.id, null, { title: ad.title, status: ad.status });
+    this.remoteConfig.invalidateCache();
     return ad;
   }
 
   async deleteAd(actorId: string, id: string) {
     await this.prisma.adCampaign.delete({ where: { id } });
     await this.logAction(actorId, 'DELETE_AD', 'AdCampaign', id);
+    this.remoteConfig.invalidateCache();
     return { deleted: true };
   }
 
@@ -896,12 +902,14 @@ export class AdminControlService {
       },
     });
     await this.logAction(actorId, 'UPSERT_AD_PLACEMENT', 'AdPlacement', placement.id, null, { slotKey: placement.slotKey, screenKey: cleanScreen });
+    this.remoteConfig.invalidateCache();
     return placement;
   }
 
   async deletePlacement(actorId: string, id: string) {
     await this.prisma.adPlacement.delete({ where: { id } });
     await this.logAction(actorId, 'DELETE_AD_PLACEMENT', 'AdPlacement', id);
+    this.remoteConfig.invalidateCache();
     return { deleted: true };
   }
 
@@ -930,6 +938,7 @@ export class AdminControlService {
         : tx.themePreset.create({ data });
     });
     await this.logAction(actorId, 'UPSERT_THEME', 'ThemePreset', theme.id, null, { name: theme.name, status });
+    this.remoteConfig.invalidateCache();
     return theme;
   }
 
@@ -941,6 +950,7 @@ export class AdminControlService {
       return tx.themePreset.update({ where: { id }, data: { status: 'PUBLISHED', publishedAt: new Date(), scheduledFor: null } });
     });
     await this.logAction(actorId, 'PUBLISH_THEME', 'ThemePreset', id, null, { name: theme.name });
+    this.remoteConfig.invalidateCache();
     return updated;
   }
 
@@ -988,12 +998,14 @@ export class AdminControlService {
       },
     });
     await this.logAction(actorId, 'UPSERT_CMS', 'CmsArticle', article.id, null, { slug, language: dto.language });
+    this.remoteConfig.invalidateCache();
     return article;
   }
 
   async deleteCms(actorId: string, id: string) {
     await this.prisma.cmsArticle.delete({ where: { id } });
     await this.logAction(actorId, 'DELETE_CMS', 'CmsArticle', id);
+    this.remoteConfig.invalidateCache();
     return { deleted: true };
   }
 
@@ -1002,6 +1014,7 @@ export class AdminControlService {
   }
 
   async upsertNotification(actorId: string, dto: UpsertAdminNotificationDto, id?: string) {
+    this.remoteConfig.validateDestination(dto.ctaTarget);
     const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
     const data = {
       title: dto.title.trim(),
@@ -1009,7 +1022,7 @@ export class AdminControlService {
       channel: dto.channel ?? 'IN_APP',
       priority: dto.priority ?? 'NORMAL',
       language: dto.language ?? 'ALL',
-      ctaTarget: dto.ctaTarget,
+      ctaTarget: dto.ctaTarget || null,
       targetSegmentJson: (dto.targetSegmentJson ?? {}) as never,
       status,
       scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
@@ -1019,6 +1032,7 @@ export class AdminControlService {
       ? await this.prisma.adminNotification.update({ where: { id }, data })
       : await this.prisma.adminNotification.create({ data });
     await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, { title: n.title, status });
+    this.remoteConfig.invalidateCache();
     return n;
   }
 
@@ -1029,12 +1043,14 @@ export class AdminControlService {
       data: { status: 'PUBLISHED', publishedAt: new Date(), sentCount: activeUsers },
     });
     await this.logAction(actorId, 'PUBLISH_NOTIFICATION', 'AdminNotification', id, null, { sentCount: activeUsers });
+    this.remoteConfig.invalidateCache();
     return n;
   }
 
   async deleteNotification(actorId: string, id: string) {
     await this.prisma.adminNotification.delete({ where: { id } });
     await this.logAction(actorId, 'DELETE_NOTIFICATION', 'AdminNotification', id);
+    this.remoteConfig.invalidateCache();
     return { deleted: true };
   }
 
