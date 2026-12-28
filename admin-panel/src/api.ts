@@ -36,21 +36,61 @@ export function saveSession(s: AdminSession | null) {
   }
 }
 
+let refreshInFlight: Promise<AdminSession | null> | null = null;
+
+async function tryRefreshSession(): Promise<AdminSession | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const cur = loadSession();
+    if (!cur?.refreshToken) return null;
+    try {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: cur.refreshToken }),
+      });
+      if (!res.ok) return null;
+      const next = (await res.json()) as AdminSession;
+      if (!next?.accessToken) return null;
+      saveSession(next);
+      window.dispatchEvent(new CustomEvent('ds-session-updated', { detail: next }));
+      return next;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
   token?: string,
+  _retried = false,
 ): Promise<T> {
+  const latestToken = token ? loadSession()?.accessToken || token : undefined;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (latestToken) headers.Authorization = `Bearer ${latestToken}`;
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
   });
+
+  if (res.status === 401 && latestToken && !_retried && !path.startsWith('/auth/')) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed?.accessToken) {
+      return apiFetch<T>(path, options, refreshed.accessToken, true);
+    }
+    saveSession(null);
+    window.dispatchEvent(new CustomEvent('ds-session-expired'));
+    throw new Error('Session expired — please sign in again.');
+  }
 
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;

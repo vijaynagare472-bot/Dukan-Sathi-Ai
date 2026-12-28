@@ -169,6 +169,24 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
+    const onUpdated = (e: Event) => {
+      const next = (e as CustomEvent<AdminSession>).detail;
+      if (next?.accessToken) setSession(next);
+    };
+    const onExpired = () => {
+      saveSession(null);
+      setSession(null);
+      setAuthError('Session expired. Please sign in again.');
+    };
+    window.addEventListener('ds-session-updated', onUpdated);
+    window.addEventListener('ds-session-expired', onExpired);
+    return () => {
+      window.removeEventListener('ds-session-updated', onUpdated);
+      window.removeEventListener('ds-session-expired', onExpired);
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
