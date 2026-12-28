@@ -1,10 +1,8 @@
 import {
   BadRequestException,
   Body,
-  CanActivate,
   Controller,
-  ExecutionContext,
-  ForbiddenException,
+  Delete,
   Get,
   Injectable,
   Module,
@@ -17,27 +15,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
-
-@Injectable()
-export class SuperAdminGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) {}
-
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
-    const user = request.user as AuthenticatedUser | undefined;
-    if (!user?.userId) throw new ForbiddenException('Authentication required');
-    const dbUser = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!dbUser?.isSuperAdmin || dbUser.status !== 'ACTIVE') {
-      throw new ForbiddenException('Super admin access required');
-    }
-    return true;
-  }
-}
+import { DEFAULT_FEATURES, RemoteConfigModule } from '../remote-config/remote-config.module';
+import { SuperAdminGuard } from './super-admin.guard';
 
 export class UpdateUserStatusDto {
   @IsEnum(['ACTIVE', 'DISABLED'])
@@ -94,6 +78,10 @@ export class UpsertBannerDto {
   @IsString()
   title: string;
 
+  @IsOptional()
+  @IsString()
+  subtitle?: string;
+
   @IsString()
   body: string;
 
@@ -102,8 +90,40 @@ export class UpsertBannerDto {
   type?: string;
 
   @IsOptional()
+  @IsString()
+  placement?: string;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  ctaLabel?: string;
+
+  @IsOptional()
+  @IsString()
+  ctaTarget?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsOptional()
   @IsEnum(['ALL', 'OWNER', 'STAFF'])
   targetRole?: string;
+
+  @IsOptional()
+  @IsInt()
+  priority?: number;
+
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string;
 
   @IsOptional()
   @IsBoolean()
@@ -120,6 +140,10 @@ export class UpsertAppVersionDto {
   @IsOptional()
   @IsBoolean()
   forceUpdate?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  maintenanceMode?: boolean;
 
   @IsOptional()
   @IsString()
@@ -156,11 +180,45 @@ export class UpsertFeatureFlagDto {
 
   @IsOptional()
   @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  iconName?: string;
+
+  @IsOptional()
+  @IsInt()
+  sortOrder?: number;
+
+  @IsOptional()
+  @IsString()
   status?: string;
 
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  betaOnly?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  rolloutPercent?: number;
+
+  @IsOptional()
+  @IsString()
+  minAppVersion?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  maintenanceMode?: boolean;
+
+  @IsOptional()
+  @IsString()
+  announcement?: string;
 
   @IsOptional()
   @IsString()
@@ -402,19 +460,54 @@ export class AdminService {
   }
 
   listBanners() {
-    return this.prisma.notificationBanner.findMany({ orderBy: { createdAt: 'desc' } });
+    return this.prisma.notificationBanner.findMany({ orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }] });
   }
 
   createBanner(dto: UpsertBannerDto) {
     return this.prisma.notificationBanner.create({
       data: {
         title: dto.title,
+        subtitle: dto.subtitle ?? '',
         body: dto.body,
         type: dto.type ?? 'INFO',
+        placement: dto.placement ?? 'HOME_CAROUSEL',
+        imageUrl: dto.imageUrl,
+        ctaLabel: dto.ctaLabel,
+        ctaTarget: dto.ctaTarget,
+        language: dto.language ?? 'ALL',
         targetRole: dto.targetRole ?? 'ALL',
+        priority: dto.priority ?? 10,
+        startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+        endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
         isActive: dto.isActive ?? true,
       },
     });
+  }
+
+  updateBanner(id: string, dto: UpsertBannerDto) {
+    return this.prisma.notificationBanner.update({
+      where: { id },
+      data: {
+        title: dto.title,
+        subtitle: dto.subtitle ?? '',
+        body: dto.body,
+        type: dto.type ?? 'INFO',
+        placement: dto.placement ?? 'HOME_CAROUSEL',
+        imageUrl: dto.imageUrl,
+        ctaLabel: dto.ctaLabel,
+        ctaTarget: dto.ctaTarget,
+        language: dto.language ?? 'ALL',
+        targetRole: dto.targetRole ?? 'ALL',
+        priority: dto.priority ?? 10,
+        startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+        endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+        isActive: dto.isActive ?? true,
+      },
+    });
+  }
+
+  deleteBanner(id: string) {
+    return this.prisma.notificationBanner.delete({ where: { id } });
   }
 
   toggleBanner(id: string, isActive: boolean) {
@@ -433,6 +526,7 @@ export class AdminService {
         minVersion: dto.minVersion,
         latestVersion: dto.latestVersion,
         forceUpdate: dto.forceUpdate ?? false,
+        maintenanceMode: dto.maintenanceMode ?? false,
         releaseNotes: dto.releaseNotes ?? '',
       },
       create: {
@@ -440,13 +534,30 @@ export class AdminService {
         minVersion: dto.minVersion,
         latestVersion: dto.latestVersion,
         forceUpdate: dto.forceUpdate ?? false,
+        maintenanceMode: dto.maintenanceMode ?? false,
         releaseNotes: dto.releaseNotes ?? '',
       },
     });
   }
 
-  listFeatures() {
-    return this.prisma.featureFlag.findMany({ orderBy: { category: 'asc' } });
+  async listFeatures() {
+    const existing = await this.prisma.featureFlag.findMany({ orderBy: [{ sortOrder: 'asc' }, { category: 'asc' }] });
+    if (existing.length === 0) {
+      await this.seedDefaultFeatures();
+      return this.prisma.featureFlag.findMany({ orderBy: [{ sortOrder: 'asc' }, { category: 'asc' }] });
+    }
+    return existing;
+  }
+
+  async seedDefaultFeatures() {
+    for (const f of DEFAULT_FEATURES) {
+      await this.prisma.featureFlag.upsert({
+        where: { featureId: f.featureId },
+        update: {},
+        create: { ...f, enabled: true, status: 'AVAILABLE' },
+      });
+    }
+    return { seeded: DEFAULT_FEATURES.length };
   }
 
   upsertFeature(dto: UpsertFeatureFlagDto) {
@@ -455,16 +566,32 @@ export class AdminService {
       update: {
         featureName: dto.featureName,
         category: dto.category,
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.iconName !== undefined ? { iconName: dto.iconName } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
         status: dto.status ?? 'AVAILABLE',
         enabled: dto.enabled ?? true,
+        ...(dto.betaOnly !== undefined ? { betaOnly: dto.betaOnly } : {}),
+        ...(dto.rolloutPercent !== undefined ? { rolloutPercent: dto.rolloutPercent } : {}),
+        ...(dto.minAppVersion !== undefined ? { minAppVersion: dto.minAppVersion } : {}),
+        ...(dto.maintenanceMode !== undefined ? { maintenanceMode: dto.maintenanceMode } : {}),
+        ...(dto.announcement !== undefined ? { announcement: dto.announcement } : {}),
         subscriptionRequirement: dto.subscriptionRequirement ?? 'FREE',
       },
       create: {
         featureId: dto.featureId,
         featureName: dto.featureName,
         category: dto.category,
+        description: dto.description ?? '',
+        iconName: dto.iconName ?? 'extension',
+        sortOrder: dto.sortOrder ?? 100,
         status: dto.status ?? 'AVAILABLE',
         enabled: dto.enabled ?? true,
+        betaOnly: dto.betaOnly ?? false,
+        rolloutPercent: dto.rolloutPercent ?? 100,
+        minAppVersion: dto.minAppVersion ?? '8.0.0',
+        maintenanceMode: dto.maintenanceMode ?? false,
+        announcement: dto.announcement ?? '',
         subscriptionRequirement: dto.subscriptionRequirement ?? 'FREE',
       },
     });
@@ -602,6 +729,16 @@ export class AdminController {
     return this.admin.createBanner(dto);
   }
 
+  @Put('banners/:id')
+  updateBanner(@Param('id') id: string, @Body() dto: UpsertBannerDto) {
+    return this.admin.updateBanner(id, dto);
+  }
+
+  @Delete('banners/:id')
+  deleteBanner(@Param('id') id: string) {
+    return this.admin.deleteBanner(id);
+  }
+
   @Patch('banners/:id/status')
   toggleBanner(@Param('id') id: string, @Query('active') active: string) {
     return this.admin.toggleBanner(id, active === 'true');
@@ -620,6 +757,11 @@ export class AdminController {
   @Get('features')
   features() {
     return this.admin.listFeatures();
+  }
+
+  @Post('features/seed-defaults')
+  seedFeatures() {
+    return this.admin.seedDefaultFeatures();
   }
 
   @Post('features')
@@ -644,6 +786,7 @@ export class AdminController {
 }
 
 @Module({
+  imports: [RemoteConfigModule],
   controllers: [AdminController],
   providers: [AdminService, SuperAdminGuard],
   exports: [AdminService],

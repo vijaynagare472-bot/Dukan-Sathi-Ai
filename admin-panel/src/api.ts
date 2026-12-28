@@ -62,5 +62,63 @@ export async function apiFetch<T>(
     }
     throw new Error(msg);
   }
-  return (await res.json()) as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+export async function downloadCsv(entity: string, token: string) {
+  const res = await fetch(`${API_BASE}/admin/export/${encodeURIComponent(entity)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `dukan-saathi-${entity}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function uploadMediaViaPresign(
+  file: File,
+  category: string,
+  token: string,
+  tags: string[] = [],
+) {
+  const pre = await apiFetch<{ bucket: string; key: string; uploadUrl: string }>(
+    '/admin/media/presign-upload',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        category,
+        fileName: file.name,
+        contentType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+      }),
+    },
+    token,
+  );
+  const putRes = await fetch(pre.uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+  if (!putRes.ok) throw new Error(`S3 upload failed (HTTP ${putRes.status})`);
+
+  return apiFetch<{ id: string; key: string; downloadUrl: string; fileName: string }>(
+    '/admin/media/confirm',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        key: pre.key,
+        fileName: file.name,
+        category,
+        contentType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        tags,
+      }),
+    },
+    token,
+  );
 }

@@ -1,188 +1,361 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
-  CreditCard,
+  Building2,
+  DatabaseBackup,
+  FileCode2,
+  FileText,
   Flag,
+  Image,
   LayoutDashboard,
   LifeBuoy,
+  Lock,
   LogOut,
+  Megaphone,
   MessageSquare,
-  ShieldCheck,
-  Store,
-  TicketPercent,
+  Moon,
+  Navigation,
+  Palette,
+  RefreshCw,
+  Search,
+  Shield,
+  SlidersHorizontal,
+  Smartphone,
+  Sun,
+  Tag,
   Users,
-  UserCheck,
 } from 'lucide-react';
 import { AdminSession, apiFetch, loadSession, saveSession } from './api';
+import {
+  AdsManagerTab,
+  BannersTab,
+  NavigationAndFeaturesTab,
+  PageBuilderTab,
+  Rec,
+  ThemeStudioTab,
+  UiControlCenterTab,
+} from './components/StudioTabs';
+import {
+  MediaLibraryTab,
+  MonetizationTab,
+  NotificationsAndCmsTab,
+  OpsAndSecurityTab,
+  RbacTab,
+  UsersAndShopsTab,
+} from './components/OperationsTabs';
 
-type TabKey =
+type Tab =
   | 'overview'
-  | 'shops'
-  | 'users'
-  | 'staff'
-  | 'subscriptions'
-  | 'coupons'
-  | 'whatsapp'
-  | 'tickets'
+  | 'analytics'
+  | 'ui-builder'
+  | 'pages'
+  | 'ads'
   | 'banners'
-  | 'versions'
-  | 'audit'
-  | 'health';
+  | 'themes'
+  | 'navigation'
+  | 'features'
+  | 'users-shops'
+  | 'rbac'
+  | 'monetization'
+  | 'notifications'
+  | 'cms'
+  | 'media'
+  | 'releases'
+  | 'whatsapp'
+  | 'support'
+  | 'security'
+  | 'backups';
 
-const NAV: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
-  { key: 'overview', label: 'Analytics', icon: <LayoutDashboard size={16} /> },
-  { key: 'shops', label: 'Shops', icon: <Store size={16} /> },
-  { key: 'users', label: 'Users', icon: <Users size={16} /> },
-  { key: 'staff', label: 'Staff Roles', icon: <UserCheck size={16} /> },
-  { key: 'subscriptions', label: 'Subscriptions', icon: <CreditCard size={16} /> },
-  { key: 'coupons', label: 'Coupons & Referrals', icon: <TicketPercent size={16} /> },
-  { key: 'whatsapp', label: 'WhatsApp Cloud', icon: <MessageSquare size={16} /> },
-  { key: 'tickets', label: 'Support Tickets', icon: <LifeBuoy size={16} /> },
-  { key: 'banners', label: 'Banners & Alerts', icon: <Bell size={16} /> },
-  { key: 'versions', label: 'App & Features', icon: <Flag size={16} /> },
-  { key: 'audit', label: 'Audit Logs', icon: <ShieldCheck size={16} /> },
-  { key: 'health', label: 'System Health', icon: <Activity size={16} /> },
+interface NavDef {
+  id: Tab;
+  label: string;
+  group: string;
+  icon: React.ReactNode;
+}
+
+const NAV_ITEMS: NavDef[] = [
+  { id: 'overview', label: 'Dashboard Overview', group: 'Insights', icon: <LayoutDashboard size={16} /> },
+  { id: 'analytics', label: 'Deep Analytics & Exports', group: 'Insights', icon: <BarChart3 size={16} /> },
+
+  { id: 'ui-builder', label: 'Screen & UI Control', group: 'App Studio', icon: <SlidersHorizontal size={16} /> },
+  { id: 'pages', label: 'Dynamic Page Builder', group: 'App Studio', icon: <FileCode2 size={16} /> },
+  { id: 'themes', label: 'Theme & Brand Studio', group: 'App Studio', icon: <Palette size={16} /> },
+  { id: 'navigation', label: 'Navigation Manager', group: 'App Studio', icon: <Navigation size={16} /> },
+  { id: 'features', label: 'Feature Control Center', group: 'App Studio', icon: <Flag size={16} /> },
+
+  { id: 'ads', label: 'Ads & Placements', group: 'Growth & CMS', icon: <Megaphone size={16} /> },
+  { id: 'banners', label: 'Banner CMS', group: 'Growth & CMS', icon: <Image size={16} /> },
+  { id: 'notifications', label: 'Notifications', group: 'Growth & CMS', icon: <Bell size={16} /> },
+  { id: 'cms', label: 'Multi-Language CMS', group: 'Growth & CMS', icon: <FileText size={16} /> },
+  { id: 'media', label: 'Media Library (S3)', group: 'Growth & CMS', icon: <Image size={16} /> },
+
+  { id: 'users-shops', label: 'Users, Shops & Staff', group: 'Operations', icon: <Users size={16} /> },
+  { id: 'rbac', label: 'Roles & Permissions', group: 'Operations', icon: <Shield size={16} /> },
+  { id: 'monetization', label: 'Plans, Subs & Coupons', group: 'Operations', icon: <Tag size={16} /> },
+
+  { id: 'releases', label: 'App Releases', group: 'System & Security', icon: <Smartphone size={16} /> },
+  { id: 'whatsapp', label: 'WhatsApp Cloud', group: 'System & Security', icon: <MessageSquare size={16} /> },
+  { id: 'support', label: 'Support Tickets', group: 'System & Security', icon: <LifeBuoy size={16} /> },
+  { id: 'security', label: 'Security & Audit Logs', group: 'System & Security', icon: <Lock size={16} /> },
+  { id: 'backups', label: 'Backups & Sync Health', group: 'System & Security', icon: <DatabaseBackup size={16} /> },
 ];
 
-export default function App() {
+export function App() {
   const [session, setSession] = useState<AdminSession | null>(() => loadSession());
+  const [tab, setTab] = useState<Tab>('overview');
+  const [lightTheme, setLightTheme] = useState(false);
+
+  // Login form state
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
 
-  const [tab, setTab] = useState<TabKey>('overview');
+  // App state from backend
   const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState('');
-  const [data, setData] = useState<Record<string, unknown>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    action: () => Promise<void>;
+  } | null>(null);
 
-  // Simple controlled forms for quick Admin actions
-  const [couponCode, setCouponCode] = useState('');
-  const [couponVal, setCouponVal] = useState('20');
-  const [bannerTitle, setBannerTitle] = useState('');
-  const [bannerBody, setBannerBody] = useState('');
-  const [verMin, setVerMin] = useState('8.0.0');
-  const [verLatest, setVerLatest] = useState('8.0.0');
+  const [overview, setOverview] = useState<Rec>({});
+  const [analytics, setAnalytics] = useState<Rec>({});
+  const [health, setHealth] = useState<Rec>({});
+  const [revisions, setRevisions] = useState<Rec[]>([]);
+  const [remoteConfig, setRemoteConfig] = useState<Rec>({});
+  const [pages, setPages] = useState<Rec[]>([]);
+  const [ads, setAds] = useState<Rec[]>([]);
+  const [placements, setPlacements] = useState<Rec[]>([]);
+  const [banners, setBanners] = useState<Rec[]>([]);
+  const [themes, setThemes] = useState<Rec[]>([]);
+  const [features, setFeatures] = useState<Rec[]>([]);
+  const [users, setUsers] = useState<Rec[]>([]);
+  const [businesses, setBusinesses] = useState<Rec[]>([]);
+  const [staff, setStaff] = useState<Rec[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Rec[]>([]);
+  const [plans, setPlans] = useState<Rec[]>([]);
+  const [coupons, setCoupons] = useState<Rec[]>([]);
+  const [referrals, setReferrals] = useState<Rec[]>([]);
+  const [notifications, setNotifications] = useState<Rec[]>([]);
+  const [cmsArticles, setCmsArticles] = useState<Rec[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<Rec[]>([]);
+  const [whatsapp, setWhatsapp] = useState<Rec>({});
+  const [tickets, setTickets] = useState<Rec[]>([]);
+  const [appVersions, setAppVersions] = useState<Rec[]>([]);
+  const [rbac, setRbac] = useState<{ roles: Rec[]; assignments: Rec[]; availablePermissions: string[] }>({
+    roles: [],
+    assignments: [],
+    availablePermissions: [],
+  });
+  const [securitySummary, setSecuritySummary] = useState<Rec>({});
+  const [backupStatus, setBackupStatus] = useState<Rec>({});
+  const [auditLogs, setAuditLogs] = useState<Rec[]>([]);
 
-  async function handleLogin(e: React.FormEvent) {
+  useEffect(() => {
+    document.body.classList.toggle('theme-light', lightTheme);
+  }, [lightTheme]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const showToast = useCallback((msg: string) => setToast(msg), []);
+  const askConfirm = useCallback(
+    (title: string, message: string, action: () => Promise<void>) => {
+      setConfirmState({ title, message, action });
+    },
+    [],
+  );
+
+  const signOut = () => {
+    saveSession(null);
+    setSession(null);
+  };
+
+  const loadAll = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const tok = session.accessToken;
+      const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+      const [
+        ov,
+        an,
+        hl,
+        rc,
+        pg,
+        ad,
+        pl,
+        bn,
+        th,
+        ft,
+        us,
+        bz,
+        st,
+        sb,
+        pn,
+        cp,
+        rf,
+        nt,
+        cm,
+        md,
+        wa,
+        tk,
+        av,
+        rb,
+        sec,
+        bk,
+        al,
+      ] = await Promise.all([
+        apiFetch<Rec>('/admin/overview', {}, tok),
+        safe(apiFetch<Rec>('/admin/analytics?days=30', {}, tok), {}),
+        safe(apiFetch<Rec>('/admin/system-health', {}, tok), {}),
+        safe(apiFetch<{ revisions: Rec[]; currentPublished?: Rec; defaultConfig?: Rec }>('/admin/remote-config', {}, tok), { revisions: [] }),
+        safe(apiFetch<Rec[]>('/admin/pages', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/ads', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/ad-placements', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/banners', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/themes', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/features', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/users', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/businesses', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/staff', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/subscriptions', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/plans', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/coupons', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/referrals', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/notifications', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/cms', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/media', {}, tok), []),
+        safe(apiFetch<Rec>('/admin/whatsapp', {}, tok), {}),
+        safe(apiFetch<Rec[]>('/admin/support/tickets', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/app-versions', {}, tok), []),
+        safe(apiFetch<{ roles: Rec[]; assignments: Rec[]; availablePermissions: string[] }>('/admin/rbac', {}, tok), {
+          roles: [],
+          assignments: [],
+          availablePermissions: [],
+        }),
+        safe(apiFetch<Rec>('/admin/security/summary', {}, tok), {}),
+        safe(apiFetch<Rec>('/admin/backups/status', {}, tok), {}),
+        safe(apiFetch<Rec[]>('/admin/audit-logs', {}, tok), []),
+      ]);
+
+      setOverview(ov);
+      setAnalytics(an);
+      setHealth(hl);
+      setRevisions(rc.revisions ?? []);
+      setRemoteConfig((rc.currentPublished?.configJson ?? rc.revisions?.[0]?.configJson ?? rc.defaultConfig ?? {}) as Rec);
+      setPages(pg);
+      setAds(ad);
+      setPlacements(pl);
+      setBanners(bn);
+      setThemes(th);
+      setFeatures(ft);
+      setUsers(us);
+      setBusinesses(bz);
+      setStaff(st);
+      setSubscriptions(sb);
+      setPlans(pn);
+      setCoupons(cp);
+      setReferrals(rf);
+      setNotifications(nt);
+      setCmsArticles(cm);
+      setMediaAssets(md);
+      setWhatsapp(wa);
+      setTickets(tk);
+      setAppVersions(av);
+      setRbac(rb);
+      setSecuritySummary(sec);
+      setBackupStatus(bk);
+      setAuditLogs(al);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
-    setAuthBusy(true);
+    setAuthError(null);
+    setLoggingIn(true);
     try {
       const res = await apiFetch<AdminSession>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
-      if (!res.user?.isSuperAdmin) {
-        throw new Error('Access denied: account does not hold Super Admin privileges.');
-      }
       saveSession(res);
       setSession(res);
       setPassword('');
-    } catch (ex) {
-      setAuthError(ex instanceof Error ? ex.message : 'Sign-in failed');
+    } catch (err) {
+      setAuthError((err as Error).message);
     } finally {
-      setAuthBusy(false);
+      setLoggingIn(false);
     }
-  }
+  };
 
-  async function handleLogout() {
-    if (session?.refreshToken) {
-      try {
-        await apiFetch('/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ refreshToken: session.refreshToken }),
-        });
-      } catch {
-        /* ignore */
-      }
+  const groups = useMemo(() => {
+    const map = new Map<string, NavDef[]>();
+    for (const item of NAV_ITEMS) {
+      const arr = map.get(item.group) ?? [];
+      arr.push(item);
+      map.set(item.group, arr);
     }
-    saveSession(null);
-    setSession(null);
-  }
-
-  async function loadTab(currentTab: TabKey, s: AdminSession) {
-    setLoading(true);
-    setErr('');
-    try {
-      if (currentTab === 'overview') {
-        setData({ overview: await apiFetch('/admin/overview', {}, s.accessToken) });
-      } else if (currentTab === 'shops') {
-        setData({ businesses: await apiFetch('/admin/businesses', {}, s.accessToken) });
-      } else if (currentTab === 'users') {
-        setData({ users: await apiFetch('/admin/users', {}, s.accessToken) });
-      } else if (currentTab === 'staff') {
-        setData({ staff: await apiFetch('/admin/staff', {}, s.accessToken) });
-      } else if (currentTab === 'subscriptions') {
-        setData({ subscriptions: await apiFetch('/admin/subscriptions', {}, s.accessToken) });
-      } else if (currentTab === 'coupons') {
-        const [coupons, referrals] = await Promise.all([
-          apiFetch('/admin/coupons', {}, s.accessToken),
-          apiFetch('/admin/referrals', {}, s.accessToken),
-        ]);
-        setData({ coupons, referrals });
-      } else if (currentTab === 'whatsapp') {
-        setData({ whatsapp: await apiFetch('/admin/whatsapp', {}, s.accessToken) });
-      } else if (currentTab === 'tickets') {
-        setData({ tickets: await apiFetch('/admin/support/tickets', {}, s.accessToken) });
-      } else if (currentTab === 'banners') {
-        setData({ banners: await apiFetch('/admin/banners', {}, s.accessToken) });
-      } else if (currentTab === 'versions') {
-        const [versions, features] = await Promise.all([
-          apiFetch('/admin/app-versions', {}, s.accessToken),
-          apiFetch('/admin/features', {}, s.accessToken),
-        ]);
-        setData({ versions, features });
-      } else if (currentTab === 'audit') {
-        setData({ auditLogs: await apiFetch('/admin/audit-logs?take=100', {}, s.accessToken) });
-      } else if (currentTab === 'health') {
-        setData({ health: await apiFetch('/admin/system-health', {}, s.accessToken) });
-      }
-    } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Failed loading data');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (session) {
-      void loadTab(tab, session);
-    }
-  }, [session, tab]);
+    return Array.from(map.entries());
+  }, []);
 
   if (!session) {
     return (
       <div className="login-wrap">
         <form className="login-card" onSubmit={handleLogin}>
-          <div className="brand" style={{ paddingLeft: 0 }}>
+          <div className="brand" style={{ padding: 0, marginBottom: 14 }}>
             <span className="brand-dot" />
-            <span>Dukan Saathi Super Admin</span>
+            <span>Dukan Sathi Control Center</span>
           </div>
-          <p style={{ color: 'var(--muted)', fontSize: 13.5, marginTop: 0, marginBottom: 18 }}>
-            Sign in with your verified Super Admin credentials to manage shops, subscriptions, WhatsApp Cloud, and security.
+          <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
+            Super Admin authentication (JWT + Backend RBAC). Unauthorized accounts are rejected on every server route.
           </p>
+          {authError && (
+            <div className="panel" style={{ borderColor: 'var(--danger)', color: '#fca5a5', padding: 10 }}>
+              {authError}
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <input
-              type="text"
-              placeholder="Admin email or mobile"
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              required
-            />
-            <input
-              type="password"
-              placeholder="Password (min 8 chars)"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-            {authError && (
-              <div style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>{authError}</div>
-            )}
-            <button className="btn amber" type="submit" disabled={authBusy}>
-              {authBusy ? 'Signing in...' : 'Sign In to Admin Console →'}
+            <label className="field">
+              <span>Admin Email or Phone</span>
+              <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} required autoComplete="username" />
+            </label>
+            <label className="field">
+              <span>Password</span>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+            </label>
+            <button className="btn" type="submit" disabled={loggingIn} style={{ justifyContent: 'center', padding: 11 }}>
+              {loggingIn ? 'Authenticating...' : 'Sign In to Control Center'}
             </button>
           </div>
         </form>
@@ -190,363 +363,282 @@ export default function App() {
     );
   }
 
-  const ov = (data.overview ?? {}) as Record<string, unknown>;
-  const businesses = (data.businesses ?? []) as Array<Record<string, unknown>>;
-  const users = (data.users ?? []) as Array<Record<string, unknown>>;
-  const staff = (data.staff ?? []) as Array<Record<string, unknown>>;
-  const subs = (data.subscriptions ?? []) as Array<Record<string, unknown>>;
-  const coupons = (data.coupons ?? []) as Array<Record<string, unknown>>;
-  const referrals = (data.referrals ?? []) as Array<Record<string, unknown>>;
-  const whatsapp = (data.whatsapp ?? {}) as { configs?: Array<Record<string, unknown>>; recentMessages?: Array<Record<string, unknown>> };
-  const tickets = (data.tickets ?? []) as Array<Record<string, unknown>>;
-  const banners = (data.banners ?? []) as Array<Record<string, unknown>>;
-  const versions = (data.versions ?? []) as Array<Record<string, unknown>>;
-  const features = (data.features ?? []) as Array<Record<string, unknown>>;
-  const auditLogs = (data.auditLogs ?? []) as Array<Record<string, unknown>>;
-  const health = (data.health ?? {}) as { status?: string; database?: string; integrations?: Record<string, boolean> };
+  const studioProps = {
+    token: session.accessToken,
+    revisions,
+    remoteConfig,
+    setRemoteConfig,
+    themes,
+    pages,
+    ads,
+    placements,
+    banners,
+    features,
+    onReload: loadAll,
+    onToast: showToast,
+    onConfirm: askConfirm,
+  };
+
+  const opsProps = {
+    token: session.accessToken,
+    currentUserId: session.user.id,
+    users,
+    businesses,
+    staff,
+    subscriptions,
+    plans,
+    coupons,
+    referrals,
+    notifications,
+    cmsArticles,
+    mediaAssets,
+    whatsapp,
+    tickets,
+    appVersions,
+    rbac,
+    securitySummary,
+    backupStatus,
+    auditLogs,
+    onReload: loadAll,
+    onToast: showToast,
+    onConfirm: askConfirm,
+  };
+
+  const usersMetric = (analytics.users ?? {}) as Rec;
+  const shopsMetric = (analytics.shops ?? {}) as Rec;
+  const salesMetric = (analytics.sales ?? {}) as Rec;
+  const adsMetric = (analytics.ads ?? {}) as Rec;
+  const bannersMetric = (analytics.banners ?? {}) as Rec;
+  const syncMetric = (analytics.sync ?? {}) as Rec;
+  const subBreakdown = Array.isArray(analytics.subscriptions) ? (analytics.subscriptions as Rec[]) : [];
 
   return (
     <div className="layout">
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-dot" />
-          <span>Dukan Saathi Admin</span>
+          <div>
+            <div>Dukan Sathi</div>
+            <div style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 600 }}>SUPER ADMIN SUITE</div>
+          </div>
         </div>
-        {NAV.map((n) => (
-          <button
-            key={n.key}
-            className={`nav-btn ${tab === n.key ? 'active' : ''}`}
-            onClick={() => setTab(n.key)}
-          >
-            {n.icon}
-            <span>{n.label}</span>
-          </button>
+
+        {groups.map(([groupName, items]) => (
+          <React.Fragment key={groupName}>
+            <div className="nav-group">{groupName}</div>
+            {items.map((item) => (
+              <button
+                key={item.id}
+                className={`nav-btn ${tab === item.id ? 'active' : ''}`}
+                onClick={() => setTab(item.id)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </React.Fragment>
         ))}
-        <div style={{ marginTop: 'auto', paddingTop: 16 }}>
-          <button className="nav-btn" onClick={handleLogout}>
-            <LogOut size={16} />
-            <span>Sign out</span>
+
+        <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+          <button className="nav-btn" onClick={signOut}>
+            <LogOut size={16} /> Sign Out
           </button>
         </div>
       </aside>
 
       <main className="main">
         <div className="topbar">
-          <h2 style={{ margin: 0, fontSize: 20 }}>
-            {NAV.find((n) => n.key === tab)?.label}
-          </h2>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 21 }}>
+              {NAV_ITEMS.find((n) => n.id === tab)?.label ?? 'Dashboard'}
+            </h1>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {session.user.email ?? session.user.displayName} • {remoteConfig.globalKillSwitch ? 'KILL SWITCH ACTIVE' : 'Live Production Control'}
+            </div>
+          </div>
+
           <div className="row">
-            <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-              {session.user.email || session.user.displayName}
-            </span>
-            <button className="btn ghost" onClick={() => loadTab(tab, session)} disabled={loading}>
-              {loading ? 'Refreshing...' : 'Refresh'}
+            <button className="search-box" onClick={() => setSearchOpen(true)} style={{ cursor: 'pointer', color: 'var(--muted)' }}>
+              <Search size={14} />
+              <span style={{ fontSize: 12.5 }}>Jump to module... (Ctrl+K)</span>
+            </button>
+            <button className="btn ghost" onClick={() => setLightTheme((v) => !v)} title="Toggle Light/Dark theme">
+              {lightTheme ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+            <button className="btn ghost" onClick={() => setTab('notifications')} title="Notifications">
+              <Bell size={15} /> {notifications.length}
+            </button>
+            <button className="btn ghost" onClick={() => void loadAll()} disabled={loading}>
+              <RefreshCw size={14} /> {loading ? 'Syncing...' : 'Refresh'}
             </button>
           </div>
         </div>
 
-        {err && <div className="panel" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>{err}</div>}
-
-        {tab === 'overview' && (
-          <div className="grid">
-            <div className="card"><div className="stat-label">Registered Shops</div><div className="stat-value">{String(ov.totalBusinesses ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Active Shops</div><div className="stat-value">{String(ov.activeBusinesses ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Total Users</div><div className="stat-value">{String(ov.totalUsers ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Active Subscriptions</div><div className="stat-value">{String(ov.activeSubscriptions ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Subscription Revenue</div><div className="stat-value">₹{String(ov.revenueCollected ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Total GMV Sales</div><div className="stat-value">₹{String(ov.totalGmvSales ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">Open Support Tickets</div><div className="stat-value">{String(ov.openTickets ?? 0)}</div></div>
-            <div className="card"><div className="stat-label">WhatsApp Messages</div><div className="stat-value">{String(ov.whatsappMessages ?? 0)}</div></div>
+        {error && (
+          <div className="panel" style={{ borderColor: 'var(--danger)', color: '#fca5a5' }}>
+            {error}
           </div>
         )}
 
-        {tab === 'shops' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>Shop</th><th>Type</th><th>City</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                {businesses.map((b) => (
-                  <tr key={String(b.id)}>
-                    <td><strong>{String(b.name)}</strong></td>
-                    <td>{String(b.businessType)}</td>
-                    <td>{String(b.city ?? '—')}</td>
-                    <td><span className={`badge ${b.isActive ? '' : 'off'}`}>{b.isActive ? 'ACTIVE' : 'SUSPENDED'}</span></td>
-                    <td>
-                      <button
-                        className="btn ghost"
-                        onClick={async () => {
-                          await apiFetch(`/admin/businesses/${b.id}/status?active=${!b.isActive}`, { method: 'PATCH' }, session.accessToken);
-                          void loadTab('shops', session);
-                        }}
-                      >
-                        {b.isActive ? 'Suspend' : 'Activate'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'users' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>Name</th><th>Email / Phone</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={String(u.id)}>
-                    <td>{String(u.displayName ?? '—')}</td>
-                    <td>{String(u.email ?? u.phone ?? '—')}</td>
-                    <td>{u.isSuperAdmin ? 'SUPER ADMIN' : 'USER'}</td>
-                    <td><span className={`badge ${u.status === 'ACTIVE' ? '' : 'off'}`}>{String(u.status)}</span></td>
-                    <td>
-                      {String(u.id) === session.user.id ? (
-                        <span style={{ color: 'var(--muted)', fontSize: 12.5 }}>Current Admin</span>
-                      ) : (
-                        <button
-                          className="btn ghost"
-                          onClick={async () => {
-                            const next = u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
-                            await apiFetch(`/admin/users/${u.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: next }) }, session.accessToken);
-                            void loadTab('users', session);
-                          }}
-                        >
-                          {u.status === 'ACTIVE' ? 'Disable' : 'Activate'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'staff' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>User</th><th>Shop</th><th>Role</th><th>Active</th></tr></thead>
-              <tbody>
-                {staff.map((m) => {
-                  const u = (m.user ?? {}) as Record<string, unknown>;
-                  const b = (m.business ?? {}) as Record<string, unknown>;
-                  return (
-                    <tr key={String(m.id)}>
-                      <td>{String(u.displayName ?? u.email ?? '—')}</td>
-                      <td>{String(b.name ?? '—')}</td>
-                      <td>{String(m.role)}</td>
-                      <td><span className={`badge ${m.isActive ? '' : 'off'}`}>{m.isActive ? 'YES' : 'NO'}</span></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'subscriptions' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>Shop</th><th>Plan</th><th>Status</th><th>Grant Pro (30d)</th></tr></thead>
-              <tbody>
-                {subs.map((s) => {
-                  const b = (s.business ?? {}) as Record<string, unknown>;
-                  return (
-                    <tr key={String(s.id)}>
-                      <td>{String(b.name ?? s.businessId)}</td>
-                      <td>{String(s.plan)}</td>
-                      <td><span className="badge">{String(s.status)}</span></td>
-                      <td>
-                        <button
-                          className="btn ghost"
-                          onClick={async () => {
-                            await apiFetch(`/admin/subscriptions/${s.businessId}`, { method: 'PUT', body: JSON.stringify({ plan: 'PRO', status: 'ACTIVE', days: 30 }) }, session.accessToken);
-                            void loadTab('subscriptions', session);
-                          }}
-                        >
-                          Grant PRO 30d
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'coupons' && (
-          <>
-            <div className="panel row">
-              <input placeholder="Code (e.g. DIWALI20)" value={couponCode} onChange={(e) => setCouponCode(e.target.value)} />
-              <input placeholder="Percent" type="number" value={couponVal} onChange={(e) => setCouponVal(e.target.value)} style={{ width: 110 }} />
-              <button
-                className="btn amber"
-                onClick={async () => {
-                  if (!couponCode.trim()) return;
-                  await apiFetch('/admin/coupons', { method: 'POST', body: JSON.stringify({ code: couponCode.trim(), discountType: 'PERCENT', discountValue: Number(couponVal) || 10 }) }, session.accessToken);
-                  setCouponCode('');
-                  void loadTab('coupons', session);
-                }}
-              >
-                Save Coupon
-              </button>
-            </div>
-            <div className="panel">
-              <h3>Coupons ({coupons.length}) & Referrals ({referrals.length})</h3>
-              <table>
-                <thead><tr><th>Code</th><th>Discount</th><th>Used / Max</th><th>Status</th></tr></thead>
-                <tbody>
-                  {coupons.map((c) => (
-                    <tr key={String(c.id)}>
-                      <td><strong>{String(c.code)}</strong></td>
-                      <td>{String(c.discountValue)} ({String(c.discountType)})</td>
-                      <td>{String(c.usedCount)} / {String(c.maxUses)}</td>
-                      <td><span className={`badge ${c.isActive ? '' : 'off'}`}>{c.isActive ? 'ACTIVE' : 'OFF'}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-
-        {tab === 'whatsapp' && (
-          <div className="panel">
-            <h3>Connected Shops ({whatsapp.configs?.length ?? 0}) & Messages ({whatsapp.recentMessages?.length ?? 0})</h3>
-            <table>
-              <thead><tr><th>Shop</th><th>Phone ID</th><th>Status</th><th>Last Error</th></tr></thead>
-              <tbody>
-                {(whatsapp.configs ?? []).map((c) => (
-                  <tr key={String(c.id)}>
-                    <td>{String(((c.business ?? {}) as Record<string, unknown>).name ?? c.businessId)}</td>
-                    <td>{String(c.phoneNumberId || '—')}</td>
-                    <td><span className="badge">{String(c.connectionStatus)}</span></td>
-                    <td>{String(c.lastError || '—')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'tickets' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>Shop</th><th>Issue</th><th>Status</th><th>Resolve</th></tr></thead>
-              <tbody>
-                {tickets.map((t) => (
-                  <tr key={String(t.id)}>
-                    <td>{String(((t.business ?? {}) as Record<string, unknown>).name ?? t.businessId)}</td>
-                    <td>{String(t.problemDescription)}</td>
-                    <td><span className="badge">{String(t.status)}</span></td>
-                    <td>
-                      <button
-                        className="btn ghost"
-                        onClick={async () => {
-                          await apiFetch(`/admin/support/tickets/${t.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'RESOLVED' }) }, session.accessToken);
-                          void loadTab('tickets', session);
-                        }}
-                      >
-                        Mark Resolved
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'banners' && (
-          <>
-            <div className="panel row">
-              <input placeholder="Banner title" value={bannerTitle} onChange={(e) => setBannerTitle(e.target.value)} />
-              <input placeholder="Banner message" value={bannerBody} onChange={(e) => setBannerBody(e.target.value)} style={{ flex: 1 }} />
-              <button
-                className="btn amber"
-                onClick={async () => {
-                  if (!bannerTitle.trim() || !bannerBody.trim()) return;
-                  await apiFetch('/admin/banners', { method: 'POST', body: JSON.stringify({ title: bannerTitle, body: bannerBody, type: 'INFO' }) }, session.accessToken);
-                  setBannerTitle('');
-                  setBannerBody('');
-                  void loadTab('banners', session);
-                }}
-              >
-                Publish Banner
-              </button>
-            </div>
-            <div className="panel">
-              <table>
-                <thead><tr><th>Title</th><th>Message</th><th>Status</th></tr></thead>
-                <tbody>
-                  {banners.map((b) => (
-                    <tr key={String(b.id)}>
-                      <td><strong>{String(b.title)}</strong></td>
-                      <td>{String(b.body)}</td>
-                      <td><span className={`badge ${b.isActive ? '' : 'off'}`}>{b.isActive ? 'ACTIVE' : 'OFF'}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-
-        {tab === 'versions' && (
-          <div className="panel">
-            <div className="row" style={{ marginBottom: 16 }}>
-              <input placeholder="Min version" value={verMin} onChange={(e) => setVerMin(e.target.value)} />
-              <input placeholder="Latest version" value={verLatest} onChange={(e) => setVerLatest(e.target.value)} />
-              <button
-                className="btn amber"
-                onClick={async () => {
-                  await apiFetch('/admin/app-versions/ANDROID', { method: 'PUT', body: JSON.stringify({ minVersion: verMin, latestVersion: verLatest, forceUpdate: false }) }, session.accessToken);
-                  void loadTab('versions', session);
-                }}
-              >
-                Save Android Version Policy
-              </button>
-            </div>
-            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-              Platform configs: {versions.length} • Feature flags: {features.length}
-            </p>
-          </div>
-        )}
-
-        {tab === 'audit' && (
-          <div className="panel">
-            <table>
-              <thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>ID</th></tr></thead>
-              <tbody>
-                {auditLogs.map((a) => (
-                  <tr key={String(a.id)}>
-                    <td>{String(a.createdAt)}</td>
-                    <td><strong>{String(a.action)}</strong></td>
-                    <td>{String(a.entityType)}</td>
-                    <td>{String(a.entityId ?? '—')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'health' && (
-          <div className="panel">
-            <p><strong>API Status:</strong> {health.status ?? '—'} • <strong>Database:</strong> {health.database ?? '—'}</p>
+        {(tab === 'overview' || tab === 'analytics') && (
+          <div>
             <div className="grid">
-              {Object.entries(health.integrations ?? {}).map(([k, v]) => (
-                <div className="card" key={k}>
-                  <div className="stat-label">{k}</div>
-                  <div><span className={`badge ${v ? '' : 'off'}`}>{v ? 'CONFIGURED' : 'NOT SET'}</span></div>
+              <div className="card">
+                <div className="stat-label">Registered Users (Active)</div>
+                <div className="stat-value">{String(usersMetric.total ?? overview.totalUsers ?? users.length)}</div>
+                <div className="stat-sub">Active: {String(usersMetric.active ?? 0)} • New 30d: {String(usersMetric.newRegistrations ?? 0)}</div>
+              </div>
+              <div className="card">
+                <div className="stat-label">Registered Shops (Active)</div>
+                <div className="stat-value">{String(shopsMetric.total ?? overview.totalBusinesses ?? businesses.length)}</div>
+                <div className="stat-sub">Active: {String(shopsMetric.active ?? overview.activeBusinesses ?? 0)} • Staff: {String(shopsMetric.staffCount ?? staff.length)}</div>
+              </div>
+              <div className="card">
+                <div className="stat-label">Collected GMV (Total Sales)</div>
+                <div className="stat-value">₹{Number(overview.totalGmvSales ?? salesMetric.periodTotal ?? 0).toLocaleString()}</div>
+                <div className="stat-sub">30d Sales: ₹{Number(salesMetric.periodTotal ?? 0).toLocaleString()} ({String(salesMetric.periodCount ?? overview.totalBillsCount ?? 0)} bills)</div>
+              </div>
+              <div className="card">
+                <div className="stat-label">Subscription Revenue</div>
+                <div className="stat-value">₹{Number(overview.revenueCollected ?? 0).toLocaleString()}</div>
+                <div className="stat-sub">Active Paid: {String(overview.activeSubscriptions ?? 0)}</div>
+              </div>
+              <div className="card">
+                <div className="stat-label">Ads Impressions / Clicks</div>
+                <div className="stat-value">{String(adsMetric.impressions ?? 0)} / {String(adsMetric.clicks ?? 0)}</div>
+                <div className="stat-sub">CTR: {String(adsMetric.ctrPercent ?? 0)}% • Banners: {String(bannersMetric.impressions ?? 0)} imp / {String(bannersMetric.clicks ?? 0)} clicks</div>
+              </div>
+              <div className="card">
+                <div className="stat-label">Backend Health & Sync</div>
+                <div className="stat-value" style={{ fontSize: 19, color: health.status === 'ok' ? 'var(--ok)' : 'var(--amber)' }}>
+                  {String(health.status ?? 'ONLINE').toUpperCase()}
                 </div>
+                <div className="stat-sub">Open Tickets: {String(analytics.ticketsOpen ?? overview.openTickets ?? 0)} • Sync Fails: {String(syncMetric.failedOps ?? 0)}</div>
+              </div>
+            </div>
+
+            <div className="grid">
+              <div className="panel">
+                <h3 className="section-title"><Building2 size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Subscription Tier Distribution</h3>
+                <table>
+                  <thead><tr><th>Plan</th><th>Status</th><th>Shops</th></tr></thead>
+                  <tbody>
+                    {subBreakdown.length === 0 ? (
+                      <tr><td colSpan={3} style={{ color: 'var(--muted)' }}>No subscription breakdown recorded yet.</td></tr>
+                    ) : (
+                      subBreakdown.map((b, idx) => (
+                        <tr key={idx}>
+                          <td><strong>{String(b.plan)}</strong></td>
+                          <td><span className="badge info">{String(b.status)}</span></td>
+                          <td>{String(((b._count as Rec | undefined)?._all) ?? 0)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="panel">
+                <h3 className="section-title"><Activity size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Recent Ad Campaigns Performance</h3>
+                <table>
+                  <thead><tr><th>Campaign</th><th>Status</th><th>Impressions</th><th>Clicks</th></tr></thead>
+                  <tbody>
+                    {ads.length === 0 ? (
+                      <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Create campaigns in Ads & Placements to track CTR.</td></tr>
+                    ) : (
+                      ads.slice(0, 6).map((a) => (
+                        <tr key={String(a.id)}>
+                          <td>{String(a.title)}</td>
+                          <td><span className="badge">{String(a.status)}</span></td>
+                          <td>{String(a.impressions ?? 0)}</td>
+                          <td>{String(a.clicks ?? 0)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'ui-builder' && <UiControlCenterTab {...studioProps} />}
+        {tab === 'pages' && <PageBuilderTab {...studioProps} />}
+        {tab === 'ads' && <AdsManagerTab {...studioProps} />}
+        {tab === 'banners' && <BannersTab {...studioProps} />}
+        {tab === 'themes' && <ThemeStudioTab {...studioProps} />}
+        {(tab === 'navigation' || tab === 'features') && <NavigationAndFeaturesTab {...studioProps} />}
+
+        {tab === 'users-shops' && <UsersAndShopsTab {...opsProps} />}
+        {tab === 'rbac' && <RbacTab {...opsProps} />}
+        {tab === 'monetization' && <MonetizationTab {...opsProps} />}
+        {(tab === 'notifications' || tab === 'cms') && <NotificationsAndCmsTab {...opsProps} />}
+        {tab === 'media' && <MediaLibraryTab {...opsProps} />}
+        {(tab === 'releases' || tab === 'whatsapp' || tab === 'support' || tab === 'security' || tab === 'backups') && (
+          <OpsAndSecurityTab {...opsProps} subTab={tab} />
+        )}
+      </main>
+
+      {searchOpen && (
+        <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="section-title">Quick Module Jump</h3>
+            <input
+              autoFocus
+              placeholder="Search modules (e.g. banners, themes, rbac, backup)..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              style={{ marginBottom: 12 }}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
+              {NAV_ITEMS.filter((n) => n.label.toLowerCase().includes(searchTerm.toLowerCase())).map((n) => (
+                <button
+                  key={n.id}
+                  className="nav-btn"
+                  onClick={() => {
+                    setTab(n.id);
+                    setSearchOpen(false);
+                    setSearchTerm('');
+                  }}
+                >
+                  {n.icon}
+                  <span>{n.label}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted)' }}>{n.group}</span>
+                </button>
               ))}
             </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
+
+      {confirmState && (
+        <div className="modal-backdrop" onClick={() => setConfirmState(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="section-title">{confirmState.title}</h3>
+            <p style={{ fontSize: 13.5, color: 'var(--muted)' }}>{confirmState.message}</p>
+            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn ghost" onClick={() => setConfirmState(null)}>Cancel</button>
+              <button
+                className="btn danger"
+                onClick={async () => {
+                  const act = confirmState.action;
+                  setConfirmState(null);
+                  try {
+                    await act();
+                  } catch (e) {
+                    showToast((e as Error).message);
+                  }
+                }}
+              >
+                Confirm Action
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
+export default App;

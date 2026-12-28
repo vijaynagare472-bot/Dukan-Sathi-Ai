@@ -1,0 +1,1600 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Injectable,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Res,
+  ServiceUnavailableException,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { PrismaService } from '../common/prisma/prisma.service';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthenticatedUser } from '../common/authenticated-user';
+import {
+  DEFAULT_REMOTE_CONFIG,
+  DISALLOWED_AD_SCREENS,
+  RemoteConfigModule,
+  RemoteConfigService,
+} from '../remote-config/remote-config.module';
+import { MediaModule, S3Signer } from '../media/media.module';
+import { SuperAdminGuard } from './super-admin.guard';
+
+export const SYSTEM_ADMIN_ROLES = [
+  { code: 'SUPER_ADMIN', name: 'Super Admin', permissions: ['*'], description: 'Full platform & security control' },
+  { code: 'ADMIN', name: 'Platform Admin', permissions: ['analytics:read', 'users:write', 'shops:write', 'staff:write', 'features:write', 'banners:write', 'ads:write', 'cms:write', 'notifications:publish', 'support:write'], description: 'Day-to-day operations & content management' },
+  { code: 'OPERATIONS_ADMIN', name: 'Operations Admin', permissions: ['analytics:read', 'users:write', 'shops:write', 'staff:write', 'support:write'], description: 'Shop, staff & user operations' },
+  { code: 'CONTENT_MANAGER', name: 'Content Manager', permissions: ['cms:write', 'banners:write', 'ui_builder:write', 'media:write'], description: 'CMS articles, banners & screen UI drafts' },
+  { code: 'AD_MANAGER', name: 'Advertisement Manager', permissions: ['ads:write', 'banners:write', 'media:write', 'analytics:read'], description: 'Ad campaigns, placements & CTR reporting' },
+  { code: 'MARKETING_MANAGER', name: 'Marketing Manager', permissions: ['notifications:publish', 'banners:write', 'ads:write', 'analytics:read'], description: 'Offers, coupons & push/in-app campaigns' },
+  { code: 'FINANCE_MANAGER', name: 'Finance Manager', permissions: ['finance:write', 'analytics:read', 'export:read'], description: 'Subscription plans, coupons & payment logs' },
+  { code: 'SUPPORT_MANAGER', name: 'Support Manager', permissions: ['support:write', 'users:read', 'shops:read'], description: 'Tickets & diagnostics triage' },
+  { code: 'TECHNICAL_MANAGER', name: 'Technical Manager', permissions: ['features:write', 'releases:write', 'security:read', 'backups:read'], description: 'App versions, flags & system health' },
+  { code: 'ANALYST', name: 'Analyst', permissions: ['analytics:read', 'export:read'], description: 'Read-only metrics & CSV exports' },
+  { code: 'READ_ONLY', name: 'Read-Only Admin', permissions: ['analytics:read'], description: 'View-only executive dashboard access' },
+] as const;
+
+export const ALL_GRANULAR_PERMISSIONS = [
+  'analytics:read',
+  'ui_builder:write',
+  'ui_builder:publish',
+  'pages:write',
+  'pages:publish',
+  'ads:write',
+  'banners:write',
+  'themes:publish',
+  'features:write',
+  'navigation:write',
+  'users:write',
+  'shops:write',
+  'staff:write',
+  'rbac:write',
+  'finance:write',
+  'notifications:publish',
+  'cms:write',
+  'whatsapp:read',
+  'media:write',
+  'releases:write',
+  'support:write',
+  'security:read',
+  'backups:execute',
+  'export:read',
+] as const;
+
+const REDACT_KEYS = new Set([
+  'passwordHash',
+  'password',
+  'accessToken',
+  'refreshToken',
+  'accessTokenEnc',
+  'privateKey',
+  'secret',
+  'jwtSecret',
+]);
+
+export function redactSensitive(val: unknown): unknown {
+  if (!val || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(redactSensitive);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    out[k] = REDACT_KEYS.has(k) ? '[REDACTED]' : redactSensitive(v);
+  }
+  return out;
+}
+
+export class SaveRemoteDraftDto {
+  @IsObject()
+  configJson: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  minAppVersion?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  scheduledFor?: string;
+}
+
+export class UpsertPageDto {
+  @IsString()
+  @MinLength(2)
+  slug: string;
+
+  @IsString()
+  @MinLength(1)
+  title: string;
+
+  @IsOptional()
+  @IsString()
+  subtitle?: string;
+
+  @IsOptional()
+  @IsString()
+  pageType?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsOptional()
+  @IsString()
+  iconName?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  showInQuickActions?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showInMore?: boolean;
+
+  @IsArray()
+  sectionsJson: unknown[];
+
+  @IsOptional()
+  @IsObject()
+  themeJson?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  visibilityRulesJson?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  scheduledFor?: string;
+}
+
+export class UpsertAdCampaignDto {
+  @IsString()
+  title: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  ctaLabel?: string;
+
+  @IsOptional()
+  @IsEnum(['IMAGE', 'VIDEO', 'NATIVE'])
+  creativeType?: string;
+
+  @IsOptional()
+  @IsString()
+  creativeUrl?: string;
+
+  @IsOptional()
+  @IsEnum(['INTERNAL', 'URL', 'REMOTE_PAGE'])
+  destinationType?: string;
+
+  @IsOptional()
+  @IsString()
+  destinationTarget?: string;
+
+  @IsOptional()
+  @IsArray()
+  targetScreensJson?: string[];
+
+  @IsOptional()
+  @IsArray()
+  targetPlansJson?: string[];
+
+  @IsOptional()
+  @IsArray()
+  targetCategoriesJson?: string[];
+
+  @IsOptional()
+  @IsArray()
+  targetCitiesJson?: string[];
+
+  @IsOptional()
+  @IsInt()
+  priority?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  frequencyCap?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  perUserLimit?: number;
+
+  @IsOptional()
+  @IsEnum(['A', 'B'])
+  abVariant?: string;
+
+  @IsOptional()
+  @IsEnum(['DRAFT', 'ACTIVE', 'PAUSED', 'SCHEDULED', 'ARCHIVED'])
+  status?: string;
+
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string;
+}
+
+export class UpsertAdPlacementDto {
+  @IsString()
+  slotKey: string;
+
+  @IsString()
+  screenKey: string;
+
+  @IsOptional()
+  @IsEnum(['TOP', 'INLINE', 'BOTTOM'])
+  position?: string;
+
+  @IsOptional()
+  @IsInt()
+  widthDp?: number;
+
+  @IsOptional()
+  @IsInt()
+  heightDp?: number;
+
+  @IsOptional()
+  @IsInt()
+  frequencySeconds?: number;
+
+  @IsOptional()
+  @IsString()
+  campaignId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+export class UpsertThemeDto {
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsEnum(['LIGHT', 'DARK', 'SYSTEM'])
+  mode?: string;
+
+  @IsObject()
+  tokensJson: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  scheduledFor?: string;
+}
+
+export class UpsertCmsDto {
+  @IsString()
+  slug: string;
+
+  @IsEnum(['LEGAL', 'HELP', 'FAQ', 'TUTORIAL', 'ONBOARDING', 'PROMO'])
+  category: string;
+
+  @IsEnum(['en', 'hi', 'mr'])
+  language: string;
+
+  @IsString()
+  title: string;
+
+  @IsString()
+  bodyMarkdown: string;
+
+  @IsOptional()
+  @IsInt()
+  sortOrder?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isPublished?: boolean;
+}
+
+export class UpsertAdminNotificationDto {
+  @IsString()
+  title: string;
+
+  @IsString()
+  body: string;
+
+  @IsOptional()
+  @IsEnum(['IN_APP', 'PUSH', 'ANNOUNCEMENT'])
+  channel?: string;
+
+  @IsOptional()
+  @IsEnum(['NORMAL', 'HIGH', 'URGENT'])
+  priority?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsOptional()
+  @IsString()
+  ctaTarget?: string;
+
+  @IsOptional()
+  @IsObject()
+  targetSegmentJson?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsDateString()
+  scheduledFor?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+}
+
+export class UpsertSubscriptionPlanDto {
+  @IsEnum(['FREE', 'STARTER', 'PRO', 'PREMIUM_AI', 'ENTERPRISE'])
+  code: string;
+
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsNumber()
+  @Min(0)
+  monthlyPrice: number;
+
+  @IsNumber()
+  @Min(0)
+  yearlyPrice: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  trialDays?: number;
+
+  @IsArray()
+  featuresJson: string[];
+
+  @IsObject()
+  limitsJson: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class UpsertRbacRoleDto {
+  @IsString()
+  code: string;
+
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsArray()
+  permissions: string[];
+}
+
+export class AssignRbacDto {
+  @IsString()
+  userId: string;
+
+  @IsString()
+  roleId: string;
+}
+
+export class AdminPresignMediaDto {
+  @IsEnum(['LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON', 'VIDEO', 'DOC'])
+  category: string;
+
+  @IsString()
+  @MinLength(1)
+  fileName: string;
+
+  @IsString()
+  contentType: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(25 * 1024 * 1024)
+  sizeBytes?: number;
+}
+
+export class ConfirmMediaDto {
+  @IsString()
+  key: string;
+
+  @IsString()
+  fileName: string;
+
+  @IsString()
+  category: string;
+
+  @IsString()
+  contentType: string;
+
+  @IsOptional()
+  @IsInt()
+  sizeBytes?: number;
+
+  @IsOptional()
+  @IsArray()
+  tags?: string[];
+}
+
+export class EmergencyKillSwitchDto {
+  @IsBoolean()
+  enabled: boolean;
+
+  @IsOptional()
+  @IsString()
+  message?: string;
+}
+
+export class AdminCreateShopDto {
+  @IsString()
+  ownerEmailOrPhone: string;
+
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  businessType?: string;
+
+  @IsOptional()
+  @IsString()
+  city?: string;
+}
+
+export class AdminAssignStaffDto {
+  @IsString()
+  businessId: string;
+
+  @IsString()
+  userEmailOrPhone: string;
+
+  @IsEnum(['OWNER', 'MANAGER', 'ACCOUNTANT', 'CASHIER', 'STAFF'])
+  role: string;
+}
+
+export class AdminUpdateUserProfileDto {
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+}
+
+@Injectable()
+export class AdminControlService {
+  private readonly bucket: string;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly remoteConfig: RemoteConfigService,
+    private readonly signer: S3Signer,
+  ) {
+    this.bucket = (config.get<string>('S3_BUCKET') ?? '').trim();
+  }
+
+  private async logAction(
+    actorId: string,
+    action: string,
+    entityType: string,
+    entityId?: string,
+    before?: unknown,
+    after?: unknown,
+  ) {
+    const mappedAction = action.startsWith('DELETE') || action.startsWith('REVOKE')
+      ? 'DELETE'
+      : action.startsWith('CREATE') || action.startsWith('UPLOAD')
+        ? 'CREATE'
+        : 'UPDATE';
+    const afterObj =
+      after && typeof after === 'object' && !Array.isArray(after)
+        ? { ...(redactSensitive(after) as Record<string, unknown>), adminAction: action }
+        : { value: redactSensitive(after ?? null), adminAction: action };
+    await this.prisma.auditLog.create({
+      data: {
+        userId: actorId,
+        action: mappedAction,
+        entityType,
+        entityId,
+        before: before !== undefined ? (redactSensitive(before) as never) : undefined,
+        after: afterObj as never,
+      },
+    });
+  }
+
+  async analytics(days = 30) {
+    const now = new Date();
+    const since = new Date(now.getTime() - Math.max(1, days) * 86_400_000);
+    const [
+      usersTotal,
+      usersActive,
+      newRegistrations,
+      shopsTotal,
+      shopsActive,
+      staffCount,
+      subStats,
+      salesAgg,
+      adsAgg,
+      bannersAgg,
+      syncFailed,
+      syncTotal,
+      ticketsOpen,
+      versionDist,
+    ] = await Promise.all([
+      this.prisma.user.count(),
+      this.prisma.user.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.user.count({ where: { createdAt: { gte: since } } }),
+      this.prisma.business.count(),
+      this.prisma.business.count({ where: { isActive: true } }),
+      this.prisma.businessMember.count({ where: { role: { not: 'OWNER' }, isActive: true } }),
+      this.prisma.subscription.groupBy({ by: ['status', 'plan'], _count: true }),
+      this.prisma.sale.aggregate({
+        where: { createdAt: { gte: since }, status: { not: 'CANCELLED' } },
+        _sum: { total: true },
+        _count: true,
+      }),
+      this.prisma.adCampaign.aggregate({
+        _sum: { impressions: true, clicks: true, conversions: true },
+      }),
+      this.prisma.notificationBanner.aggregate({
+        _sum: { impressions: true, clicks: true },
+      }),
+      this.prisma.syncOperation.count({ where: { status: 'FAILED' } }),
+      this.prisma.syncOperation.count(),
+      this.prisma.supportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+      this.prisma.errorDiagnostic.groupBy({
+        by: ['appVersion'],
+        _count: true,
+        orderBy: { _count: { appVersion: 'desc' } },
+        take: 15,
+      }),
+    ]);
+
+    const adImp = adsAgg._sum.impressions ?? 0;
+    const adClicks = adsAgg._sum.clicks ?? 0;
+    const banImp = bannersAgg._sum.impressions ?? 0;
+    const banClicks = bannersAgg._sum.clicks ?? 0;
+
+    return {
+      periodDays: days,
+      users: { total: usersTotal, active: usersActive, newRegistrations },
+      shops: { total: shopsTotal, active: shopsActive, staffCount },
+      sales: { periodTotal: Number(salesAgg._sum.total ?? 0), periodCount: salesAgg._count },
+      subscriptions: subStats,
+      ads: {
+        impressions: adImp,
+        clicks: adClicks,
+        conversions: adsAgg._sum.conversions ?? 0,
+        ctrPercent: adImp > 0 ? Number(((adClicks / adImp) * 100).toFixed(2)) : 0,
+      },
+      banners: {
+        impressions: banImp,
+        clicks: banClicks,
+        ctrPercent: banImp > 0 ? Number(((banClicks / banImp) * 100).toFixed(2)) : 0,
+      },
+      sync: { totalOps: syncTotal, failedOps: syncFailed },
+      ticketsOpen,
+      versionDiagnosticsDistribution: versionDist,
+    };
+  }
+
+  async exportCsv(entity: string) {
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    if (entity === 'users') {
+      const rows = await this.prisma.user.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const lines = ['id,email,phone,displayName,status,isSuperAdmin,createdAt'];
+      for (const r of rows) {
+        lines.push([r.id, r.email, r.phone, r.displayName, r.status, r.isSuperAdmin, r.createdAt.toISOString()].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    if (entity === 'businesses') {
+      const rows = await this.prisma.business.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const lines = ['id,name,businessType,city,ownerMobile,isActive,createdAt'];
+      for (const r of rows) {
+        lines.push([r.id, r.name, r.businessType, r.city, r.ownerMobile, r.isActive, r.createdAt.toISOString()].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    if (entity === 'ads') {
+      const rows = await this.prisma.adCampaign.findMany({ orderBy: { priority: 'asc' } });
+      const lines = ['id,title,status,creativeType,impressions,clicks,conversions,priority'];
+      for (const r of rows) {
+        lines.push([r.id, r.title, r.status, r.creativeType, r.impressions, r.clicks, r.conversions, r.priority].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    if (entity === 'banners') {
+      const rows = await this.prisma.notificationBanner.findMany({ orderBy: { createdAt: 'desc' } });
+      const lines = ['id,title,type,placement,language,isActive,impressions,clicks'];
+      for (const r of rows) {
+        lines.push([r.id, r.title, r.type, r.placement, r.language, r.isActive, r.impressions, r.clicks].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    if (entity === 'audit-logs') {
+      const rows = await this.prisma.auditLog.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const lines = ['id,userId,action,entityType,entityId,createdAt'];
+      for (const r of rows) {
+        lines.push([r.id, r.userId, r.action, r.entityType, r.entityId, r.createdAt.toISOString()].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    throw new BadRequestException('Unsupported export entity');
+  }
+
+  // ---------------- Remote Config & UI Builder ----------------
+  async listRemoteConfigs() {
+    await this.remoteConfig.ensureSeedDefaults();
+    await this.remoteConfig.promoteScheduled();
+    const revisions = await this.prisma.remoteConfigRevision.findMany({ orderBy: { version: 'desc' }, take: 50 });
+    const currentPublished = revisions.find((r) => r.status === 'PUBLISHED') ?? null;
+    return { revisions, currentPublished, defaultConfig: DEFAULT_REMOTE_CONFIG };
+  }
+
+  async saveRemoteDraft(actorId: string, dto: SaveRemoteDraftDto) {
+    this.remoteConfig.validateRemoteConfigJson(dto.configJson);
+    const latest = await this.prisma.remoteConfigRevision.findFirst({ orderBy: { version: 'desc' } });
+    const nextVersion = (latest?.version ?? 0) + 1;
+    const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      if (status === 'PUBLISHED') {
+        await tx.remoteConfigRevision.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } });
+      }
+      return tx.remoteConfigRevision.create({
+        data: {
+          version: nextVersion,
+          status,
+          note: dto.note ?? `Revision v${nextVersion}`,
+          minAppVersion: dto.minAppVersion ?? '8.0.0',
+          configJson: dto.configJson as never,
+          scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+          publishedAt: status === 'PUBLISHED' ? new Date() : null,
+          publishedByUserId: status === 'PUBLISHED' ? actorId : null,
+        },
+      });
+    });
+
+    await this.logAction(actorId, status === 'PUBLISHED' ? 'PUBLISH_REMOTE_CONFIG' : 'SAVE_REMOTE_DRAFT', 'RemoteConfigRevision', created.id, null, { version: nextVersion, status });
+    return created;
+  }
+
+  async publishRevision(actorId: string, id: string) {
+    const rev = await this.prisma.remoteConfigRevision.findUnique({ where: { id } });
+    if (!rev) throw new NotFoundException('Revision not found');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.remoteConfigRevision.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } });
+      return tx.remoteConfigRevision.update({
+        where: { id },
+        data: { status: 'PUBLISHED', publishedAt: new Date(), publishedByUserId: actorId, scheduledFor: null },
+      });
+    });
+    await this.logAction(actorId, 'PUBLISH_REMOTE_CONFIG', 'RemoteConfigRevision', id, null, { version: rev.version });
+    return updated;
+  }
+
+  async rollbackRevision(actorId: string, targetId: string) {
+    const target = await this.prisma.remoteConfigRevision.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target revision not found');
+    return this.saveRemoteDraft(actorId, {
+      configJson: target.configJson as Record<string, unknown>,
+      note: `Rollback to v${target.version}`,
+      minAppVersion: target.minAppVersion,
+      publishNow: true,
+    });
+  }
+
+  async setEmergencyKillSwitch(actorId: string, dto: EmergencyKillSwitchDto) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const active = await this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    const baseCfg = (active?.configJson as Record<string, unknown>) ?? {};
+    return this.saveRemoteDraft(actorId, {
+      configJson: {
+        ...baseCfg,
+        globalKillSwitch: dto.enabled,
+        killSwitchMessage: dto.message ?? (baseCfg.killSwitchMessage || 'Maintenance mode enabled'),
+      },
+      note: dto.enabled ? 'Emergency Kill Switch ENABLED' : 'Emergency Kill Switch DISABLED',
+      publishNow: true,
+    });
+  }
+
+  // ---------------- Dynamic Pages ----------------
+  listPages() {
+    return this.prisma.dynamicPage.findMany({ orderBy: { updatedAt: 'desc' } });
+  }
+
+  async upsertPage(actorId: string, dto: UpsertPageDto, id?: string) {
+    this.remoteConfig.validateSections(dto.sectionsJson);
+    const slug = dto.slug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+    const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
+    const data = {
+      slug,
+      title: dto.title.trim(),
+      subtitle: dto.subtitle ?? '',
+      pageType: dto.pageType ?? 'CUSTOM',
+      language: dto.language ?? 'ALL',
+      iconName: dto.iconName ?? 'article',
+      showInQuickActions: dto.showInQuickActions ?? false,
+      showInMore: dto.showInMore ?? true,
+      sectionsJson: dto.sectionsJson as never,
+      themeJson: (dto.themeJson ?? {}) as never,
+      visibilityRulesJson: (dto.visibilityRulesJson ?? {}) as never,
+      status,
+      scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+      ...(status === 'PUBLISHED' ? { publishedAt: new Date() } : {}),
+    };
+
+    const page = id
+      ? await this.prisma.dynamicPage.update({ where: { id }, data: { ...data, version: { increment: 1 } } })
+      : await this.prisma.dynamicPage.create({ data });
+
+    await this.logAction(actorId, id ? 'UPDATE_PAGE' : 'CREATE_PAGE', 'DynamicPage', page.id, null, { slug, status });
+    return page;
+  }
+
+  async duplicatePage(actorId: string, id: string) {
+    const src = await this.prisma.dynamicPage.findUnique({ where: { id } });
+    if (!src) throw new NotFoundException('Page not found');
+    const copy = await this.prisma.dynamicPage.create({
+      data: {
+        slug: `${src.slug}-copy-${Date.now().toString().slice(-4)}`,
+        title: `${src.title} (Copy)`,
+        subtitle: src.subtitle,
+        pageType: src.pageType,
+        language: src.language,
+        iconName: src.iconName,
+        showInQuickActions: false,
+        showInMore: src.showInMore,
+        sectionsJson: src.sectionsJson as never,
+        themeJson: src.themeJson as never,
+        visibilityRulesJson: src.visibilityRulesJson as never,
+        status: 'DRAFT',
+      },
+    });
+    await this.logAction(actorId, 'DUPLICATE_PAGE', 'DynamicPage', copy.id, { sourceId: id });
+    return copy;
+  }
+
+  async deletePage(actorId: string, id: string) {
+    await this.prisma.dynamicPage.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_PAGE', 'DynamicPage', id);
+    return { deleted: true };
+  }
+
+  // ---------------- Ads & Placements ----------------
+  listAds() {
+    return this.prisma.adCampaign.findMany({
+      include: { placements: true },
+      orderBy: [{ priority: 'asc' }, { updatedAt: 'desc' }],
+    });
+  }
+
+  async upsertAd(actorId: string, dto: UpsertAdCampaignDto, id?: string) {
+    if (dto.destinationType === 'URL' || dto.destinationType === 'INTERNAL' || dto.destinationType === 'REMOTE_PAGE') {
+      this.remoteConfig.validateDestination(dto.destinationTarget);
+    }
+    const data = {
+      title: dto.title.trim(),
+      description: dto.description ?? '',
+      ctaLabel: dto.ctaLabel ?? 'Learn More',
+      creativeType: dto.creativeType ?? 'IMAGE',
+      creativeUrl: dto.creativeUrl ?? '',
+      destinationType: dto.destinationType ?? 'INTERNAL',
+      destinationTarget: dto.destinationTarget ?? '',
+      targetScreensJson: (dto.targetScreensJson ?? ['home']) as never,
+      targetPlansJson: (dto.targetPlansJson ?? []) as never,
+      targetCategoriesJson: (dto.targetCategoriesJson ?? []) as never,
+      targetCitiesJson: (dto.targetCitiesJson ?? []) as never,
+      priority: dto.priority ?? 10,
+      frequencyCap: dto.frequencyCap ?? 5,
+      perUserLimit: dto.perUserLimit ?? 20,
+      abVariant: dto.abVariant ?? 'A',
+      status: dto.status ?? 'ACTIVE',
+      startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+      endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+    };
+    const ad = id
+      ? await this.prisma.adCampaign.update({ where: { id }, data })
+      : await this.prisma.adCampaign.create({ data });
+    await this.logAction(actorId, id ? 'UPDATE_AD' : 'CREATE_AD', 'AdCampaign', ad.id, null, { title: ad.title, status: ad.status });
+    return ad;
+  }
+
+  async deleteAd(actorId: string, id: string) {
+    await this.prisma.adCampaign.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_AD', 'AdCampaign', id);
+    return { deleted: true };
+  }
+
+  listPlacements() {
+    return this.prisma.adPlacement.findMany({ include: { campaign: true }, orderBy: { slotKey: 'asc' } });
+  }
+
+  async upsertPlacement(actorId: string, dto: UpsertAdPlacementDto) {
+    const cleanScreen = dto.screenKey.trim().toLowerCase();
+    if (DISALLOWED_AD_SCREENS.includes(cleanScreen as never)) {
+      throw new BadRequestException(`Ads are prohibited on protected transaction/security screen: ${cleanScreen}`);
+    }
+    const placement = await this.prisma.adPlacement.upsert({
+      where: { slotKey: dto.slotKey.trim() },
+      update: {
+        screenKey: cleanScreen,
+        position: dto.position ?? 'TOP',
+        widthDp: dto.widthDp ?? 360,
+        heightDp: dto.heightDp ?? 112,
+        frequencySeconds: dto.frequencySeconds ?? 30,
+        campaignId: dto.campaignId || null,
+        enabled: dto.enabled ?? true,
+      },
+      create: {
+        slotKey: dto.slotKey.trim(),
+        screenKey: cleanScreen,
+        position: dto.position ?? 'TOP',
+        widthDp: dto.widthDp ?? 360,
+        heightDp: dto.heightDp ?? 112,
+        frequencySeconds: dto.frequencySeconds ?? 30,
+        campaignId: dto.campaignId || null,
+        enabled: dto.enabled ?? true,
+      },
+    });
+    await this.logAction(actorId, 'UPSERT_AD_PLACEMENT', 'AdPlacement', placement.id, null, { slotKey: placement.slotKey, screenKey: cleanScreen });
+    return placement;
+  }
+
+  async deletePlacement(actorId: string, id: string) {
+    await this.prisma.adPlacement.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_AD_PLACEMENT', 'AdPlacement', id);
+    return { deleted: true };
+  }
+
+  // ---------------- Theme Studio ----------------
+  async listThemes() {
+    await this.remoteConfig.ensureSeedDefaults();
+    return this.prisma.themePreset.findMany({ orderBy: { updatedAt: 'desc' } });
+  }
+
+  async upsertTheme(actorId: string, dto: UpsertThemeDto, id?: string) {
+    const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
+    const theme = await this.prisma.$transaction(async (tx) => {
+      if (status === 'PUBLISHED') {
+        await tx.themePreset.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } });
+      }
+      const data = {
+        name: dto.name.trim(),
+        mode: dto.mode ?? 'LIGHT',
+        status,
+        tokensJson: dto.tokensJson as never,
+        scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+        ...(status === 'PUBLISHED' ? { publishedAt: new Date() } : {}),
+      };
+      return id
+        ? tx.themePreset.update({ where: { id }, data })
+        : tx.themePreset.create({ data });
+    });
+    await this.logAction(actorId, 'UPSERT_THEME', 'ThemePreset', theme.id, null, { name: theme.name, status });
+    return theme;
+  }
+
+  async publishTheme(actorId: string, id: string) {
+    const theme = await this.prisma.themePreset.findUnique({ where: { id } });
+    if (!theme) throw new NotFoundException('Theme not found');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.themePreset.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } });
+      return tx.themePreset.update({ where: { id }, data: { status: 'PUBLISHED', publishedAt: new Date(), scheduledFor: null } });
+    });
+    await this.logAction(actorId, 'PUBLISH_THEME', 'ThemePreset', id, null, { name: theme.name });
+    return updated;
+  }
+
+  async duplicateTheme(actorId: string, id: string) {
+    const src = await this.prisma.themePreset.findUnique({ where: { id } });
+    if (!src) throw new NotFoundException('Theme not found');
+    return this.prisma.themePreset.create({
+      data: { name: `${src.name} (Copy)`, mode: src.mode, status: 'DRAFT', tokensJson: src.tokensJson as never },
+    });
+  }
+
+  async deleteTheme(actorId: string, id: string) {
+    const t = await this.prisma.themePreset.findUnique({ where: { id } });
+    if (t?.status === 'PUBLISHED') throw new BadRequestException('Cannot delete active published theme. Publish another first.');
+    await this.prisma.themePreset.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_THEME', 'ThemePreset', id);
+    return { deleted: true };
+  }
+
+  // ---------------- CMS, Notifications, Plans, RBAC ----------------
+  async listCms() {
+    await this.remoteConfig.ensureSeedDefaults();
+    return this.prisma.cmsArticle.findMany({ orderBy: [{ sortOrder: 'asc' }, { slug: 'asc' }] });
+  }
+
+  async upsertCms(actorId: string, dto: UpsertCmsDto) {
+    const slug = dto.slug.trim().toLowerCase();
+    const article = await this.prisma.cmsArticle.upsert({
+      where: { slug_language: { slug, language: dto.language } },
+      update: {
+        category: dto.category,
+        title: dto.title.trim(),
+        bodyMarkdown: dto.bodyMarkdown,
+        sortOrder: dto.sortOrder ?? 10,
+        isPublished: dto.isPublished ?? true,
+      },
+      create: {
+        slug,
+        category: dto.category,
+        language: dto.language,
+        title: dto.title.trim(),
+        bodyMarkdown: dto.bodyMarkdown,
+        sortOrder: dto.sortOrder ?? 10,
+        isPublished: dto.isPublished ?? true,
+      },
+    });
+    await this.logAction(actorId, 'UPSERT_CMS', 'CmsArticle', article.id, null, { slug, language: dto.language });
+    return article;
+  }
+
+  async deleteCms(actorId: string, id: string) {
+    await this.prisma.cmsArticle.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_CMS', 'CmsArticle', id);
+    return { deleted: true };
+  }
+
+  listNotifications() {
+    return this.prisma.adminNotification.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+  }
+
+  async upsertNotification(actorId: string, dto: UpsertAdminNotificationDto, id?: string) {
+    const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
+    const data = {
+      title: dto.title.trim(),
+      body: dto.body.trim(),
+      channel: dto.channel ?? 'IN_APP',
+      priority: dto.priority ?? 'NORMAL',
+      language: dto.language ?? 'ALL',
+      ctaTarget: dto.ctaTarget,
+      targetSegmentJson: (dto.targetSegmentJson ?? {}) as never,
+      status,
+      scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+      ...(status === 'PUBLISHED' ? { publishedAt: new Date(), sentCount: await this.prisma.user.count({ where: { status: 'ACTIVE' } }) } : {}),
+    };
+    const n = id
+      ? await this.prisma.adminNotification.update({ where: { id }, data })
+      : await this.prisma.adminNotification.create({ data });
+    await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, { title: n.title, status });
+    return n;
+  }
+
+  async publishNotification(actorId: string, id: string) {
+    const activeUsers = await this.prisma.user.count({ where: { status: 'ACTIVE' } });
+    const n = await this.prisma.adminNotification.update({
+      where: { id },
+      data: { status: 'PUBLISHED', publishedAt: new Date(), sentCount: activeUsers },
+    });
+    await this.logAction(actorId, 'PUBLISH_NOTIFICATION', 'AdminNotification', id, null, { sentCount: activeUsers });
+    return n;
+  }
+
+  async deleteNotification(actorId: string, id: string) {
+    await this.prisma.adminNotification.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_NOTIFICATION', 'AdminNotification', id);
+    return { deleted: true };
+  }
+
+  async listPlans() {
+    await this.remoteConfig.ensureSeedDefaults();
+    return this.prisma.subscriptionPlanConfig.findMany({ orderBy: { monthlyPrice: 'asc' } });
+  }
+
+  async upsertPlan(actorId: string, dto: UpsertSubscriptionPlanDto) {
+    const plan = await this.prisma.subscriptionPlanConfig.upsert({
+      where: { code: dto.code },
+      update: {
+        name: dto.name,
+        description: dto.description ?? '',
+        monthlyPrice: dto.monthlyPrice,
+        yearlyPrice: dto.yearlyPrice,
+        trialDays: dto.trialDays ?? 14,
+        featuresJson: dto.featuresJson as never,
+        limitsJson: dto.limitsJson as never,
+        isActive: dto.isActive ?? true,
+      },
+      create: {
+        code: dto.code,
+        name: dto.name,
+        description: dto.description ?? '',
+        monthlyPrice: dto.monthlyPrice,
+        yearlyPrice: dto.yearlyPrice,
+        trialDays: dto.trialDays ?? 14,
+        featuresJson: dto.featuresJson as never,
+        limitsJson: dto.limitsJson as never,
+        isActive: dto.isActive ?? true,
+      },
+    });
+    await this.logAction(actorId, 'UPSERT_PLAN', 'SubscriptionPlanConfig', plan.id, null, { code: dto.code });
+    return plan;
+  }
+
+  async ensureDefaultRbacRoles() {
+    const count = await this.prisma.adminRoleDefinition.count();
+    if (count === 0) {
+      for (const r of SYSTEM_ADMIN_ROLES) {
+        await this.prisma.adminRoleDefinition.upsert({
+          where: { code: r.code },
+          update: {},
+          create: {
+            code: r.code,
+            name: r.name,
+            description: r.description,
+            permissionsJson: [...r.permissions],
+            isSystem: true,
+          },
+        });
+      }
+    }
+  }
+
+  async listRbac() {
+    await this.ensureDefaultRbacRoles();
+    const [roles, assignments] = await Promise.all([
+      this.prisma.adminRoleDefinition.findMany({ orderBy: { code: 'asc' } }),
+      this.prisma.adminRoleAssignment.findMany({ include: { role: true } }),
+    ]);
+    return { roles, assignments, availablePermissions: ALL_GRANULAR_PERMISSIONS };
+  }
+
+  async upsertRbacRole(actorId: string, dto: UpsertRbacRoleDto) {
+    const code = dto.code.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+    const role = await this.prisma.adminRoleDefinition.upsert({
+      where: { code },
+      update: { name: dto.name, description: dto.description ?? '', permissionsJson: dto.permissions },
+      create: { code, name: dto.name, description: dto.description ?? '', permissionsJson: dto.permissions, isSystem: false },
+    });
+    await this.logAction(actorId, 'UPSERT_RBAC_ROLE', 'AdminRoleDefinition', role.id, null, { code });
+    return role;
+  }
+
+  async assignRbacRole(actorId: string, dto: AssignRbacDto) {
+    const rec = await this.prisma.adminRoleAssignment.upsert({
+      where: { userId_roleId: { userId: dto.userId, roleId: dto.roleId } },
+      update: {},
+      create: { userId: dto.userId, roleId: dto.roleId },
+    });
+    await this.logAction(actorId, 'ASSIGN_RBAC_ROLE', 'AdminRoleAssignment', rec.id, null, dto);
+    return rec;
+  }
+
+  // ---------------- User, Shop, Staff, Security & Backup Controls ----------------
+  async updateUserProfile(actorId: string, userId: string, dto: AdminUpdateUserProfileDto) {
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
+        ...(dto.firstName !== undefined ? { firstName: dto.firstName.trim() } : {}),
+        ...(dto.lastName !== undefined ? { lastName: dto.lastName.trim() } : {}),
+      },
+      select: { id: true, email: true, phone: true, displayName: true, firstName: true, lastName: true, status: true },
+    });
+    await this.logAction(actorId, 'ADMIN_UPDATE_USER_PROFILE', 'User', userId, null, dto);
+    return updated;
+  }
+
+  async revokeUserSessions(actorId: string, userId: string) {
+    const res = await this.prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await this.logAction(actorId, 'REVOKE_USER_SESSIONS', 'User', userId, null, { count: res.count });
+    return { revokedCount: res.count };
+  }
+
+  async createBusinessAdmin(actorId: string, dto: AdminCreateShopDto) {
+    const id = dto.ownerEmailOrPhone.trim();
+    const owner = await this.prisma.user.findFirst({
+      where: { OR: [{ email: id.toLowerCase() }, { phone: id }] },
+    });
+    if (!owner) throw new NotFoundException('Owner user not found');
+    const biz = await this.prisma.$transaction(async (tx) => {
+      const b = await tx.business.create({
+        data: {
+          name: dto.name.trim(),
+          ownerUserId: owner.id,
+          businessType: dto.businessType ?? 'grocery_kirana',
+          city: dto.city,
+        },
+      });
+      await tx.businessMember.create({ data: { businessId: b.id, userId: owner.id, role: 'OWNER' } });
+      await tx.businessSetting.create({ data: { businessId: b.id } });
+      return b;
+    });
+    await this.logAction(actorId, 'ADMIN_CREATE_SHOP', 'Business', biz.id, null, { name: biz.name, ownerId: owner.id });
+    return biz;
+  }
+
+  async assignStaffMember(actorId: string, dto: AdminAssignStaffDto) {
+    const id = dto.userEmailOrPhone.trim();
+    const user = await this.prisma.user.findFirst({
+      where: { OR: [{ email: id.toLowerCase() }, { phone: id }] },
+    });
+    if (!user) throw new NotFoundException('Staff user not found');
+    const m = await this.prisma.businessMember.upsert({
+      where: { businessId_userId: { businessId: dto.businessId, userId: user.id } },
+      update: { role: dto.role as never, isActive: true },
+      create: { businessId: dto.businessId, userId: user.id, role: dto.role as never },
+    });
+    await this.logAction(actorId, 'ADMIN_ASSIGN_STAFF', 'BusinessMember', m.id, null, dto);
+    return m;
+  }
+
+  async toggleStaffActive(actorId: string, memberId: string, isActive: boolean) {
+    const m = await this.prisma.businessMember.update({
+      where: { id: memberId },
+      data: { isActive },
+    });
+    await this.logAction(actorId, 'ADMIN_TOGGLE_STAFF', 'BusinessMember', memberId, null, { isActive });
+    return m;
+  }
+
+  async securitySummary() {
+    const [activeSessions, recentLogins, auditLogs] = await Promise.all([
+      this.prisma.refreshToken.findMany({
+        where: { revokedAt: null, expiresAt: { gt: new Date() } },
+        select: { id: true, userId: true, ip: true, userAgent: true, createdAt: true, expiresAt: true, user: { select: { email: true, displayName: true, isSuperAdmin: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.auditLog.findMany({
+        where: { action: 'LOGIN' },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+      this.prisma.auditLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+    ]);
+
+    return {
+      activeSessions,
+      recentLogins,
+      auditLogs: auditLogs.map((a) => ({
+        ...a,
+        before: redactSensitive(a.before),
+        after: redactSensitive(a.after),
+      })),
+      webhookSecurity: {
+        razorpaySecretConfigured: Boolean(this.config.get('RAZORPAY_WEBHOOK_SECRET')),
+        whatsappSecretConfigured: Boolean(this.config.get('WHATSAPP_APP_SECRET')),
+        firebaseProjectIdConfigured: Boolean(this.config.get('FIREBASE_PROJECT_ID')),
+      },
+    };
+  }
+
+  async revokeSessionById(actorId: string, sessionId: string) {
+    await this.prisma.refreshToken.updateMany({ where: { id: sessionId }, data: { revokedAt: new Date() } });
+    await this.logAction(actorId, 'REVOKE_SESSION', 'RefreshToken', sessionId);
+    return { revoked: true };
+  }
+
+  async backupsStatus() {
+    const [mediaBackups, dbStats, syncCount] = await Promise.all([
+      this.prisma.mediaAsset.findMany({ where: { category: { in: ['DOC', 'BACKUP'] } }, orderBy: { createdAt: 'desc' }, take: 20 }),
+      Promise.all([
+        this.prisma.business.count(),
+        this.prisma.sale.count(),
+        this.prisma.customer.count(),
+        this.prisma.product.count(),
+      ]),
+      this.prisma.syncOperation.count(),
+    ]);
+    return {
+      provider: 'AWS RDS PostgreSQL (Encrypted gp3, Automated Daily Snapshots)',
+      s3BucketConfigured: Boolean(this.bucket),
+      mediaBackupAssets: mediaBackups,
+      recordCounts: {
+        businesses: dbStats[0],
+        sales: dbStats[1],
+        customers: dbStats[2],
+        products: dbStats[3],
+        syncOperations: syncCount,
+      },
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  // ---------------- Admin Media Library (Private S3) ----------------
+  async listMedia(category?: string) {
+    return this.prisma.mediaAsset.findMany({
+      where: category ? { category } : {},
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async presignAdminMediaUpload(dto: AdminPresignMediaDto) {
+    if (!this.bucket) {
+      throw new ServiceUnavailableException('AWS S3 storage is not configured (set S3_BUCKET).');
+    }
+    const clean = dto.fileName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+    if (!clean) throw new BadRequestException('Invalid fileName');
+    const key = `admin-media/${dto.category.toLowerCase()}/${Date.now()}_${clean}`;
+    const uploadUrl = await this.signer.getUploadUrl(this.bucket, key, dto.contentType);
+    return { bucket: this.bucket, key, uploadUrl, expiresInSeconds: 300 };
+  }
+
+  async confirmMediaUpload(actorId: string, dto: ConfirmMediaDto) {
+    const asset = await this.prisma.mediaAsset.create({
+      data: {
+        key: dto.key,
+        bucket: this.bucket || 'local',
+        fileName: dto.fileName,
+        category: dto.category,
+        contentType: dto.contentType,
+        sizeBytes: dto.sizeBytes ?? 0,
+        tagsJson: (dto.tags ?? []) as never,
+        uploadedByUserId: actorId,
+      },
+    });
+    const downloadUrl = this.bucket ? await this.signer.getDownloadUrl(this.bucket, dto.key) : '';
+    await this.logAction(actorId, 'UPLOAD_MEDIA_ASSET', 'MediaAsset', asset.id, null, { key: dto.key, category: dto.category });
+    return { ...asset, downloadUrl };
+  }
+
+  async presignAdminMediaDownload(id: string) {
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    const downloadUrl = this.bucket ? await this.signer.getDownloadUrl(this.bucket, asset.key) : '';
+    return { ...asset, downloadUrl };
+  }
+
+  async deleteMedia(actorId: string, id: string) {
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    if (this.bucket && asset.bucket === this.bucket) {
+      try {
+        await this.signer.deleteObject(this.bucket, asset.key);
+      } catch (_) {}
+    }
+    await this.prisma.mediaAsset.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_MEDIA_ASSET', 'MediaAsset', id, { key: asset.key });
+    return { deleted: true };
+  }
+}
+
+@Controller('admin')
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
+export class AdminControlController {
+  constructor(private readonly svc: AdminControlService) {}
+
+  @Get('analytics')
+  analytics(@Query('days') days?: string) {
+    return this.svc.analytics(days ? Number(days) : 30);
+  }
+
+  @Get('export/:entity')
+  async exportCsv(@Param('entity') entity: string, @Res() res: { setHeader: (k: string, v: string) => void; send: (b: string) => void }) {
+    const csv = await this.svc.exportCsv(entity);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="dukan-saathi-${entity}.csv"`);
+    res.send(csv);
+  }
+
+  // Remote UI Builder & Navigation
+  @Get('remote-config')
+  listConfigs() {
+    return this.svc.listRemoteConfigs();
+  }
+
+  @Post('remote-config/draft')
+  saveDraft(@CurrentUser() actor: AuthenticatedUser, @Body() dto: SaveRemoteDraftDto) {
+    return this.svc.saveRemoteDraft(actor.userId, dto);
+  }
+
+  @Post('remote-config/publish/:id')
+  publishRevision(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.publishRevision(actor.userId, id);
+  }
+
+  @Post('remote-config/rollback/:id')
+  rollbackRevision(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.rollbackRevision(actor.userId, id);
+  }
+
+  @Post('features/emergency-kill-switch')
+  killSwitch(@CurrentUser() actor: AuthenticatedUser, @Body() dto: EmergencyKillSwitchDto) {
+    return this.svc.setEmergencyKillSwitch(actor.userId, dto);
+  }
+
+  // Dynamic Pages
+  @Get('pages')
+  pages() {
+    return this.svc.listPages();
+  }
+
+  @Post('pages')
+  createPage(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertPageDto) {
+    return this.svc.upsertPage(actor.userId, dto);
+  }
+
+  @Put('pages/:id')
+  updatePage(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertPageDto) {
+    return this.svc.upsertPage(actor.userId, dto, id);
+  }
+
+  @Post('pages/:id/duplicate')
+  duplicatePage(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.duplicatePage(actor.userId, id);
+  }
+
+  @Delete('pages/:id')
+  deletePage(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deletePage(actor.userId, id);
+  }
+
+  // Ads & Placements
+  @Get('ads')
+  ads() {
+    return this.svc.listAds();
+  }
+
+  @Post('ads')
+  createAd(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertAdCampaignDto) {
+    return this.svc.upsertAd(actor.userId, dto);
+  }
+
+  @Put('ads/:id')
+  updateAd(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertAdCampaignDto) {
+    return this.svc.upsertAd(actor.userId, dto, id);
+  }
+
+  @Delete('ads/:id')
+  deleteAd(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteAd(actor.userId, id);
+  }
+
+  @Get('ad-placements')
+  placements() {
+    return this.svc.listPlacements();
+  }
+
+  @Post('ad-placements')
+  upsertPlacement(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertAdPlacementDto) {
+    return this.svc.upsertPlacement(actor.userId, dto);
+  }
+
+  @Delete('ad-placements/:id')
+  deletePlacement(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deletePlacement(actor.userId, id);
+  }
+
+  // Themes
+  @Get('themes')
+  themes() {
+    return this.svc.listThemes();
+  }
+
+  @Post('themes')
+  createTheme(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertThemeDto) {
+    return this.svc.upsertTheme(actor.userId, dto);
+  }
+
+  @Put('themes/:id')
+  updateTheme(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertThemeDto) {
+    return this.svc.upsertTheme(actor.userId, dto, id);
+  }
+
+  @Post('themes/:id/publish')
+  publishTheme(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.publishTheme(actor.userId, id);
+  }
+
+  @Post('themes/:id/duplicate')
+  duplicateTheme(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.duplicateTheme(actor.userId, id);
+  }
+
+  @Delete('themes/:id')
+  deleteTheme(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteTheme(actor.userId, id);
+  }
+
+  // CMS
+  @Get('cms')
+  cms() {
+    return this.svc.listCms();
+  }
+
+  @Post('cms')
+  upsertCms(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertCmsDto) {
+    return this.svc.upsertCms(actor.userId, dto);
+  }
+
+  @Delete('cms/:id')
+  deleteCms(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteCms(actor.userId, id);
+  }
+
+  // Notifications
+  @Get('notifications')
+  notifications() {
+    return this.svc.listNotifications();
+  }
+
+  @Post('notifications')
+  createNotification(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertAdminNotificationDto) {
+    return this.svc.upsertNotification(actor.userId, dto);
+  }
+
+  @Put('notifications/:id')
+  updateNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertAdminNotificationDto) {
+    return this.svc.upsertNotification(actor.userId, dto, id);
+  }
+
+  @Post('notifications/:id/publish')
+  publishNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.publishNotification(actor.userId, id);
+  }
+
+  @Delete('notifications/:id')
+  deleteNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteNotification(actor.userId, id);
+  }
+
+  // Subscription Plans & RBAC
+  @Get('plans')
+  plans() {
+    return this.svc.listPlans();
+  }
+
+  @Post('plans')
+  upsertPlan(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertSubscriptionPlanDto) {
+    return this.svc.upsertPlan(actor.userId, dto);
+  }
+
+  @Get('rbac')
+  rbac() {
+    return this.svc.listRbac();
+  }
+
+  @Post('rbac/roles')
+  upsertRole(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertRbacRoleDto) {
+    return this.svc.upsertRbacRole(actor.userId, dto);
+  }
+
+  @Post('rbac/assign')
+  assignRole(@CurrentUser() actor: AuthenticatedUser, @Body() dto: AssignRbacDto) {
+    return this.svc.assignRbacRole(actor.userId, dto);
+  }
+
+  // Users, Shops, Staff, Security & Backups
+  @Patch('users/:id/profile')
+  updateUserProfile(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: AdminUpdateUserProfileDto) {
+    return this.svc.updateUserProfile(actor.userId, id, dto);
+  }
+
+  @Post('users/:id/revoke-sessions')
+  revokeUserSessions(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.revokeUserSessions(actor.userId, id);
+  }
+
+  @Post('businesses')
+  createShop(@CurrentUser() actor: AuthenticatedUser, @Body() dto: AdminCreateShopDto) {
+    return this.svc.createBusinessAdmin(actor.userId, dto);
+  }
+
+  @Post('staff')
+  assignStaff(@CurrentUser() actor: AuthenticatedUser, @Body() dto: AdminAssignStaffDto) {
+    return this.svc.assignStaffMember(actor.userId, dto);
+  }
+
+  @Patch('staff/:id/status')
+  toggleStaff(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Query('active') active: string) {
+    return this.svc.toggleStaffActive(actor.userId, id, active === 'true');
+  }
+
+  @Get('security/summary')
+  securitySummary() {
+    return this.svc.securitySummary();
+  }
+
+  @Post('security/sessions/:id/revoke')
+  revokeSession(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.revokeSessionById(actor.userId, id);
+  }
+
+  @Get('backups/status')
+  backupsStatus() {
+    return this.svc.backupsStatus();
+  }
+
+  // Admin Media Library (S3)
+  @Get('media')
+  listMedia(@Query('category') category?: string) {
+    return this.svc.listMedia(category);
+  }
+
+  @Post('media/presign-upload')
+  presignUpload(@Body() dto: AdminPresignMediaDto) {
+    return this.svc.presignAdminMediaUpload(dto);
+  }
+
+  @Post('media/confirm')
+  confirmMedia(@CurrentUser() actor: AuthenticatedUser, @Body() dto: ConfirmMediaDto) {
+    return this.svc.confirmMediaUpload(actor.userId, dto);
+  }
+
+  @Post('media/:id/presign-download')
+  presignDownload(@Param('id') id: string) {
+    return this.svc.presignAdminMediaDownload(id);
+  }
+
+  @Delete('media/:id')
+  deleteMedia(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteMedia(actor.userId, id);
+  }
+}
+
+@Module({
+  imports: [RemoteConfigModule, MediaModule],
+  controllers: [AdminControlController],
+  providers: [AdminControlService, SuperAdminGuard],
+  exports: [AdminControlService],
+})
+export class AdminControlModule {}

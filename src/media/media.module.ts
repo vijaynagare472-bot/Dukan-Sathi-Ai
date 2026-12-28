@@ -139,6 +139,6 @@ export class MediaController {
 @Module({
   controllers: [MediaController],
   providers: [MediaService, AwsS3Signer, { provide: S3Signer, useExisting: AwsS3Signer }],
-  exports: [MediaService],
+  exports: [MediaService, S3Signer],
 })
 export class MediaModule {}

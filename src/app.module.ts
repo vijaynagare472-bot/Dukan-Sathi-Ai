@@ -20,6 +20,8 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { MediaModule } from './media/media.module';
 import { SupportModule } from './support/support.module';
 import { AdminModule } from './admin/admin.module';
+import { AdminControlModule } from './admin/admin-control.module';
+import { RemoteConfigModule } from './remote-config/remote-config.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -43,7 +45,9 @@ import { HealthController } from './health/health.controller';
     WhatsappModule,
     MediaModule,
     SupportModule,
+    RemoteConfigModule,
     AdminModule,
+    AdminControlModule,
   ],
   controllers: [HealthController],
   providers: [

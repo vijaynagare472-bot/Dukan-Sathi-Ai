@@ -958,9 +958,18 @@ model FeatureFlag {
   featureId               String   @id
   featureName             String
   category                String
-  status                  String   @default("AVAILABLE")
+  description             String   @default("")
+  iconName                String   @default("extension")
+  sortOrder               Int      @default(100)
+  status                  String   @default("AVAILABLE") // AVAILABLE | BETA | DISABLED | MAINTENANCE
   enabled                 Boolean  @default(true)
+  betaOnly                Boolean  @default(false)
+  rolloutPercent          Int      @default(100)
+  minAppVersion           String   @default("8.0.0")
+  maintenanceMode         Boolean  @default(false)
+  announcement            String   @default("")
   subscriptionRequirement String   @default("FREE")
+  targetSegmentsJson      Json?
   updatedAt               DateTime @updatedAt
 
   @@map("feature_flags")
@@ -996,16 +1005,25 @@ model ReferralRecord {
 }
 
 model NotificationBanner {
-  id         String    @id @default(cuid())
-  title      String
-  body       String
-  type       String    @default("INFO") // INFO | PROMO | WARNING
-  targetRole String    @default("ALL") // ALL | OWNER | STAFF
-  isActive   Boolean   @default(true)
-  startsAt   DateTime?
-  endsAt     DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id          String    @id @default(cuid())
+  title       String
+  subtitle    String    @default("")
+  body        String
+  type        String    @default("INFO") // INFO | PROMO | WARNING
+  placement   String    @default("HOME_CAROUSEL") // HOME_CAROUSEL | TOP_BAR | MODAL | BILLING_INFO
+  imageUrl    String?
+  ctaLabel    String?
+  ctaTarget   String?
+  language    String    @default("ALL") // ALL | en | hi | mr
+  targetRole  String    @default("ALL") // ALL | OWNER | STAFF
+  priority    Int       @default(10)
+  impressions Int       @default(0)
+  clicks      Int       @default(0)
+  isActive    Boolean   @default(true)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@map("notification_banners")
 }
@@ -1016,8 +1034,217 @@ model AppVersionConfig {
   minVersion    String   @default("8.0.0")
   latestVersion String   @default("8.0.0")
   forceUpdate   Boolean  @default(false)
+  maintenanceMode Boolean @default(false)
   releaseNotes  String   @default("")
   updatedAt     DateTime @updatedAt
 
   @@map("app_version_configs")
+}
+
+// ---------------------------------------------------------------------------
+// Super Admin Control Center: Remote UI Config, Page Builder, Ads, Themes, CMS, RBAC
+// ---------------------------------------------------------------------------
+
+model RemoteConfigRevision {
+  id                String    @id @default(cuid())
+  version           Int       @unique
+  status            String    @default("DRAFT") // DRAFT | PUBLISHED | SCHEDULED | ARCHIVED
+  note              String    @default("")
+  configJson        Json
+  minAppVersion     String    @default("8.0.0")
+  scheduledFor      DateTime?
+  publishedAt       DateTime?
+  publishedByUserId String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status, updatedAt])
+  @@map("remote_config_revisions")
+}
+
+model DynamicPage {
+  id                  String    @id @default(cuid())
+  slug                String    @unique
+  title               String
+  subtitle            String    @default("")
+  pageType            String    @default("CUSTOM") // LANDING | PROMO | OFFER | ANNOUNCEMENT | FAQ | SUBSCRIPTION | CUSTOM
+  status              String    @default("DRAFT") // DRAFT | PUBLISHED | SCHEDULED | ARCHIVED
+  language            String    @default("ALL") // ALL | en | hi | mr
+  iconName            String    @default("article")
+  showInQuickActions  Boolean   @default(false)
+  showInMore          Boolean   @default(true)
+  sectionsJson        Json
+  themeJson           Json?
+  visibilityRulesJson Json?
+  version             Int       @default(1)
+  scheduledFor        DateTime?
+  publishedAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([status, language])
+  @@map("dynamic_pages")
+}
+
+model ThemePreset {
+  id           String    @id @default(cuid())
+  name         String
+  mode         String    @default("LIGHT") // LIGHT | DARK | SYSTEM
+  status       String    @default("DRAFT") // DRAFT | PUBLISHED | SCHEDULED | ARCHIVED
+  tokensJson   Json
+  scheduledFor DateTime?
+  publishedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([status])
+  @@map("theme_presets")
+}
+
+model AdCampaign {
+  id                   String        @id @default(cuid())
+  title                String
+  description          String        @default("")
+  ctaLabel             String        @default("Learn More")
+  creativeType         String        @default("IMAGE") // IMAGE | VIDEO | NATIVE
+  creativeUrl          String        @default("")
+  creativeSizesJson    Json?
+  destinationType      String        @default("INTERNAL") // INTERNAL | URL | REMOTE_PAGE
+  destinationTarget    String        @default("")
+  targetScreensJson    Json?
+  targetPlansJson      Json?
+  targetCategoriesJson Json?
+  targetCitiesJson     Json?
+  priority             Int           @default(10)
+  frequencyCap         Int           @default(5)
+  perUserLimit         Int           @default(20)
+  abVariant            String        @default("A") // A | B
+  status               String        @default("DRAFT") // DRAFT | ACTIVE | PAUSED | SCHEDULED | ARCHIVED
+  startsAt             DateTime?
+  endsAt               DateTime?
+  impressions          Int           @default(0)
+  clicks               Int           @default(0)
+  conversions          Int           @default(0)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  placements           AdPlacement[]
+
+  @@index([status, priority])
+  @@map("ad_campaigns")
+}
+
+model AdPlacement {
+  id               String      @id @default(cuid())
+  slotKey          String      @unique // e.g. home_top, dashboard_bottom, products_header, more_top
+  screenKey        String
+  position         String      @default("TOP") // TOP | INLINE | BOTTOM
+  widthDp          Int         @default(360)
+  heightDp         Int         @default(112)
+  frequencySeconds Int         @default(30)
+  campaignId       String?
+  displayRulesJson Json?
+  enabled          Boolean     @default(true)
+  updatedAt        DateTime    @updatedAt
+
+  campaign         AdCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@map("ad_placements")
+}
+
+model CmsArticle {
+  id           String   @id @default(cuid())
+  slug         String
+  category     String   @default("HELP") // LEGAL | HELP | FAQ | TUTORIAL | ONBOARDING | PROMO
+  language     String   @default("en") // en | hi | mr
+  title        String
+  bodyMarkdown String
+  sortOrder    Int      @default(10)
+  isPublished  Boolean  @default(true)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([slug, language])
+  @@index([category, isPublished])
+  @@map("cms_articles")
+}
+
+model AdminNotification {
+  id                String    @id @default(cuid())
+  title             String
+  body              String
+  channel           String    @default("IN_APP") // IN_APP | PUSH | ANNOUNCEMENT
+  priority          String    @default("NORMAL") // NORMAL | HIGH | URGENT
+  language          String    @default("ALL") // ALL | en | hi | mr
+  ctaTarget         String?
+  targetSegmentJson Json?
+  status            String    @default("DRAFT") // DRAFT | SCHEDULED | PUBLISHED | FAILED
+  scheduledFor      DateTime?
+  publishedAt       DateTime?
+  sentCount         Int       @default(0)
+  clickCount        Int       @default(0)
+  failureCount      Int       @default(0)
+  lastError         String    @default("")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@map("admin_notifications")
+}
+
+model MediaAsset {
+  id               String   @id @default(cuid())
+  key              String   @unique
+  bucket           String
+  fileName         String
+  category         String   @default("BANNER") // LOGO | BANNER | AD_CREATIVE | BACKGROUND | ICON | VIDEO | DOC
+  contentType      String
+  sizeBytes        Int      @default(0)
+  tagsJson         Json?
+  uploadedByUserId String?
+  createdAt        DateTime @default(now())
+
+  @@index([category, createdAt])
+  @@map("media_assets")
+}
+
+model SubscriptionPlanConfig {
+  id           String   @id @default(cuid())
+  code         String   @unique // FREE | STARTER | PRO | PREMIUM_AI | ENTERPRISE
+  name         String
+  description  String   @default("")
+  monthlyPrice Decimal  @db.Decimal(10, 2)
+  yearlyPrice  Decimal  @db.Decimal(10, 2)
+  trialDays    Int      @default(14)
+  featuresJson Json
+  limitsJson   Json
+  isActive     Boolean  @default(true)
+  updatedAt    DateTime @updatedAt
+
+  @@map("subscription_plan_configs")
+}
+
+model AdminRoleDefinition {
+  id              String   @id @default(cuid())
+  code            String   @unique // SUPER_ADMIN | OPERATIONS_ADMIN | CONTENT_MANAGER | AD_MANAGER | ...
+  name            String
+  description     String   @default("")
+  permissionsJson Json
+  isSystem        Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+
+  assignments     AdminRoleAssignment[]
+
+  @@map("admin_role_definitions")
+}
+
+model AdminRoleAssignment {
+  id        String   @id @default(cuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  role      AdminRoleDefinition @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("admin_role_assignments")
 }

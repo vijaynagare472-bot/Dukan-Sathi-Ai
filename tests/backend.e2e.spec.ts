@@ -544,4 +544,222 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(200);
   });
+
+  it('5. Super Admin Control Center: Remote UI Draft/Publish/Rollback, Pages, Ads, Placements, Themes, RBAC, Media, CMS, Kill Switch, CSV', async () => {
+    const adminLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    const adminTok = adminLogin.body.accessToken as string;
+
+    // 1. Public bundle auto-seeds default 22 features, config & theme
+    const bundle0 = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    expect(bundle0.body.features.length).toBeGreaterThanOrEqual(22);
+    expect(bundle0.body.theme.tokens.primaryColor).toBe('#0F766E');
+
+    // 2. UI Control Center Draft -> Publish -> Second Publish -> Rollback
+    const rcList0 = await request(app.getHttpServer())
+      .get('/api/v1/admin/remote-config')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    const rev1Id = rcList0.body.revisions[0].id as string;
+
+    const draft2 = await request(app.getHttpServer())
+      .post('/api/v1/admin/remote-config/draft')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        note: 'Festival Home Header',
+        publishNow: true,
+        configJson: {
+          ...rcList0.body.defaultConfig,
+          screens: { home: { title: 'Dukan Diwali', subtitle: 'Festive Billing' } },
+        },
+      })
+      .expect(201);
+    expect(draft2.body.status).toBe('PUBLISHED');
+
+    const bundleAfterPub = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    expect(bundleAfterPub.body.config.screens.home.title).toBe('Dukan Diwali');
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/remote-config/rollback/${rev1Id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    const bundleAfterRollback = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    expect(bundleAfterRollback.body.config.screens.home.title).toBe('Dukan Sathi');
+
+    // 3. Dynamic Page Builder: Reject dangerous destination & unknown section; allow valid publish + duplicate
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/pages')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        slug: 'bad-page',
+        title: 'Bad',
+        sectionsJson: [{ type: 'button', label: 'XSS', destination: 'javascript:alert(1)' }],
+      })
+      .expect(400);
+
+    const pageRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/pages')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        slug: 'diwali-offer',
+        title: 'Diwali Mega Offer',
+        pageType: 'OFFER',
+        publishNow: true,
+        sectionsJson: [
+          { type: 'hero', title: 'Save 30%', body: 'Pro subscription offer' },
+          { type: 'button', label: 'Subscribe', destination: 'subscription' },
+        ],
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/pages/${pageRes.body.id}/duplicate`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+
+    const livePage = await request(app.getHttpServer()).get('/api/v1/remote-config/pages/diwali-offer').expect(200);
+    expect(livePage.body.title).toBe('Diwali Mega Offer');
+
+    // 4. Ads & Placement Safety Policy + Real Telemetry
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ad-placements')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ slotKey: 'bad_upi', screenKey: 'upi_confirm', position: 'TOP' })
+      .expect(400);
+
+    const adRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/ads')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Upgrade to Pro',
+        description: 'Automated WhatsApp invoices',
+        ctaLabel: 'Explore',
+        destinationTarget: 'subscription',
+        status: 'ACTIVE',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ad-placements')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ slotKey: 'home_top', screenKey: 'home', position: 'TOP', campaignId: adRes.body.id, enabled: true })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/remote-config/telemetry')
+      .send({ kind: 'ad', id: adRes.body.id, event: 'impression' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/remote-config/telemetry')
+      .send({ kind: 'ad', id: adRes.body.id, event: 'click' })
+      .expect(201);
+
+    const adsList = await request(app.getHttpServer())
+      .get('/api/v1/admin/ads')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    const updatedAd = adsList.body.find((a: { id: string }) => a.id === adRes.body.id);
+    expect(updatedAd.impressions).toBe(1);
+    expect(updatedAd.clicks).toBe(1);
+
+    // 5. Theme Studio Publish + Verify Live Bundle
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/themes')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        name: 'Royal Indigo',
+        mode: 'LIGHT',
+        publishNow: true,
+        tokensJson: { primaryColor: '#4338CA', backgroundColor: '#F8FAFC', fontFamily: 'Hind', cardRadius: 20 },
+      })
+      .expect(201);
+    const bundleThemed = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    expect(bundleThemed.body.theme.tokens.primaryColor).toBe('#4338CA');
+
+    // 6. Backend-Enforced Granular RBAC (delegated analyst role can read analytics, CANNOT create banners)
+    const roleRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/rbac/roles')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ code: 'EXEC_ANALYST', name: 'Executive Analyst', permissions: ['analytics:read', 'export:read'] })
+      .expect(201);
+
+    const merchantUser = await prisma.user.findUniqueOrThrow({ where: { email: 'merchant1@dukansathi.in' } });
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/rbac/assign')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ userId: merchantUser.id, roleId: roleRes.body.id })
+      .expect(201);
+
+    const analystLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'merchant1@dukansathi.in', password: 'StrongPassword#123' })
+      .expect(201);
+    const analystTok = analystLogin.body.accessToken as string;
+
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/analytics?days=30')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/banners')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .send({ title: 'Unauthorized', body: 'Blocked' })
+      .expect(403);
+
+    // 7. Admin Media Library Presign -> Confirm -> Delete + CMS + Notifications + Kill Switch + CSV Export
+    const presign = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/presign-upload')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ category: 'BANNER', fileName: 'hero.png', contentType: 'image/png', sizeBytes: 1024 })
+      .expect(201);
+    const confirmed = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/confirm')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ key: presign.body.key, fileName: 'hero.png', category: 'BANNER', contentType: 'image/png', sizeBytes: 1024 })
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/api/v1/admin/media/${confirmed.body.id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/cms')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ slug: 'help-billing', category: 'HELP', language: 'hi', title: 'बिल कैसे बनाएं', bodyMarkdown: 'नया बिल खोलें।', isPublished: true })
+      .expect(201);
+    const hiCms = await request(app.getHttpServer()).get('/api/v1/remote-config/cms/help-billing?lang=hi').expect(200);
+    expect(hiCms.body.title).toBe('बिल कैसे बनाएं');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ title: 'New Release', body: 'Enjoy faster PDF sharing', publishNow: true })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/features/emergency-kill-switch')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ enabled: true, message: 'Maint window' })
+      .expect(201);
+    const killBundle = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    expect(killBundle.body.config.globalKillSwitch).toBe(true);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/features/emergency-kill-switch')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ enabled: false })
+      .expect(201);
+
+    const secSum = await request(app.getHttpServer())
+      .get('/api/v1/admin/security/summary')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(secSum.body.activeSessions.length).toBeGreaterThan(0);
+
+    const csvRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/export/users')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(csvRes.text).toContain('ownera@kirana.in');
+  });
 });
