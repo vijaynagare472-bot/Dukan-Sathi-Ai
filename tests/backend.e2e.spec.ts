@@ -893,5 +893,19 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .set('Authorization', `Bearer ${adminTok}`)
       .expect(200);
     expect(csvRes.text).toContain('ownera@kirana.in');
+
+    const abRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/ads/ab-analytics')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(abRes.body.variantA.impressions).toBeGreaterThanOrEqual(1);
+    expect(abRes.body.variantA.ctrPercent).toBeGreaterThan(0);
+
+    const adsCsvRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/export/ads')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(adsCsvRes.text).toContain('abVariant');
+    expect(adsCsvRes.text).toContain('ctrPercent');
   });
 });

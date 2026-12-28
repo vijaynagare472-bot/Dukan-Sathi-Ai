@@ -791,6 +791,23 @@ export function AdsManagerTab(props: StudioSharedProps) {
             </button>
           </div>
 
+          <div className="form-grid" style={{ marginBottom: 14 }}>
+            {(['A', 'B'] as const).map((v) => {
+              const items = ads.filter((a) => String(a.abVariant ?? 'A').toUpperCase() === v);
+              const imp = items.reduce((s, a) => s + Number(a.impressions ?? 0), 0);
+              const clk = items.reduce((s, a) => s + Number(a.clicks ?? 0), 0);
+              const cnv = items.reduce((s, a) => s + Number(a.conversions ?? 0), 0);
+              return (
+                <div key={v} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>VARIANT {v} ({items.length} campaigns)</div>
+                  <div style={{ fontSize: 15, fontWeight: 800, marginTop: 4 }}>
+                    {imp} imp • {clk} clk ({ctr(clk, imp)}) • {cnv} conv ({ctr(cnv, clk)})
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           <form onSubmit={saveAd} className="form-grid" style={{ marginBottom: 14 }}>
             <label className="field"><span>Campaign Title</span><input required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
             <label className="field"><span>Description</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>

@@ -654,9 +654,11 @@ export class AdminControlService {
     }
     if (entity === 'ads') {
       const rows = await this.prisma.adCampaign.findMany({ orderBy: { priority: 'asc' } });
-      const lines = ['id,title,status,creativeType,impressions,clicks,conversions,priority'];
+      const lines = ['id,title,abVariant,status,creativeType,impressions,clicks,conversions,ctrPercent,cvrPercent,priority'];
       for (const r of rows) {
-        lines.push([r.id, r.title, r.status, r.creativeType, r.impressions, r.clicks, r.conversions, r.priority].map(esc).join(','));
+        const ctrPct = r.impressions > 0 ? ((r.clicks / r.impressions) * 100).toFixed(2) : '0.00';
+        const cvrPct = r.clicks > 0 ? ((r.conversions / r.clicks) * 100).toFixed(2) : '0.00';
+        lines.push([r.id, r.title, r.abVariant, r.status, r.creativeType, r.impressions, r.clicks, r.conversions, ctrPct, cvrPct, r.priority].map(esc).join(','));
       }
       return lines.join('\n');
     }
@@ -829,6 +831,26 @@ export class AdminControlService {
       include: { placements: true },
       orderBy: [{ priority: 'asc' }, { updatedAt: 'desc' }],
     });
+  }
+
+  async getAdAbAnalytics() {
+    const rows = await this.prisma.adCampaign.findMany();
+    const summarize = (variant: 'A' | 'B') => {
+      const items = rows.filter((r) => (r.abVariant || 'A').toUpperCase() === variant);
+      const impressions = items.reduce((s, r) => s + r.impressions, 0);
+      const clicks = items.reduce((s, r) => s + r.clicks, 0);
+      const conversions = items.reduce((s, r) => s + r.conversions, 0);
+      return {
+        variant,
+        campaigns: items.length,
+        impressions,
+        clicks,
+        conversions,
+        ctrPercent: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : 0,
+        cvrPercent: clicks > 0 ? Number(((conversions / clicks) * 100).toFixed(2)) : 0,
+      };
+    };
+    return { variantA: summarize('A'), variantB: summarize('B') };
   }
 
   async upsertAd(actorId: string, dto: UpsertAdCampaignDto, id?: string) {
@@ -1411,6 +1433,11 @@ export class AdminControlController {
   @Get('ads')
   ads() {
     return this.svc.listAds();
+  }
+
+  @Get('ads/ab-analytics')
+  adAbAnalytics() {
+    return this.svc.getAdAbAnalytics();
   }
 
   @Post('ads')
