@@ -680,14 +680,18 @@ export function PageBuilderTab(props: StudioSharedProps) {
 // ---------------------------------------------------------------------------
 export function AdsManagerTab(props: StudioSharedProps) {
   const { token, ads, placements, themes, remoteConfig, onReload, onToast, onConfirm } = props;
+  const [editingAdId, setEditingAdId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [ctaLabel, setCtaLabel] = useState('Explore');
   const [creativeType, setCreativeType] = useState('NATIVE');
   const [creativeUrl, setCreativeUrl] = useState('');
-  const [destinationTarget, setDestinationTarget] = useState('subscription');
+  const [destinationTarget, setDestinationTarget] = useState('/subscription');
   const [abVariant, setAbVariant] = useState('A');
   const [priority, setPriority] = useState('10');
+  const [frequencyCap, setFrequencyCap] = useState('5');
+  const [perUserLimit, setPerUserLimit] = useState('15');
+  const [targetCitiesCsv, setTargetCitiesCsv] = useState('');
   const [status, setStatus] = useState('ACTIVE');
 
   const [slotKey, setSlotKey] = useState('home_top');
@@ -695,32 +699,53 @@ export function AdsManagerTab(props: StudioSharedProps) {
   const [position, setPosition] = useState('TOP');
   const [campaignId, setCampaignId] = useState('');
 
-  const createAd = async (e: React.FormEvent) => {
+  const resetAdForm = () => {
+    setEditingAdId(null);
+    setTitle('');
+    setDescription('');
+    setCtaLabel('Explore');
+    setCreativeType('NATIVE');
+    setCreativeUrl('');
+    setDestinationTarget('/subscription');
+    setAbVariant('A');
+    setPriority('10');
+    setFrequencyCap('5');
+    setPerUserLimit('15');
+    setTargetCitiesCsv('');
+    setStatus('ACTIVE');
+  };
+
+  const saveAd = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch(
-        '/admin/ads',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title,
-            description,
-            ctaLabel,
-            creativeType,
-            creativeUrl: creativeUrl || undefined,
-            destinationType: 'INTERNAL',
-            destinationTarget,
-            abVariant,
-            priority: Number(priority || 10),
-            status,
-          }),
-        },
-        token,
-      );
-      setTitle('');
-      setDescription('');
+      const targetCitiesJson = targetCitiesCsv
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const payload = {
+        title,
+        description,
+        ctaLabel,
+        creativeType,
+        creativeUrl: creativeUrl.trim() || undefined,
+        destinationType: 'INTERNAL',
+        destinationTarget,
+        targetCitiesJson,
+        abVariant,
+        priority: Number(priority || 10),
+        frequencyCap: Math.max(1, Number(frequencyCap || 5)),
+        perUserLimit: Math.max(1, Number(perUserLimit || 15)),
+        status,
+      };
+      if (editingAdId) {
+        await apiFetch(`/admin/ads/${editingAdId}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+        onToast('Ad campaign updated.');
+      } else {
+        await apiFetch('/admin/ads', { method: 'POST', body: JSON.stringify(payload) }, token);
+        onToast('Ad campaign created.');
+      }
+      resetAdForm();
       await onReload();
-      onToast('Ad campaign created.');
     } catch (err) {
       onToast((err as Error).message);
     }
@@ -766,7 +791,7 @@ export function AdsManagerTab(props: StudioSharedProps) {
             </button>
           </div>
 
-          <form onSubmit={createAd} className="form-grid" style={{ marginBottom: 14 }}>
+          <form onSubmit={saveAd} className="form-grid" style={{ marginBottom: 14 }}>
             <label className="field"><span>Campaign Title</span><input required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
             <label className="field"><span>Description</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
             <label className="field"><span>CTA Button</span><input value={ctaLabel} onChange={(e) => setCtaLabel(e.target.value)} /></label>
@@ -776,7 +801,7 @@ export function AdsManagerTab(props: StudioSharedProps) {
                 <option value="NATIVE">NATIVE</option><option value="IMAGE">IMAGE</option><option value="VIDEO">VIDEO</option>
               </select>
             </label>
-            <label className="field"><span>Creative Image/Video URL</span><input value={creativeUrl} onChange={(e) => setCreativeUrl(e.target.value)} placeholder="https://... or media URL" /></label>
+            <label className="field"><span>Creative Image/Video URL (HTTPS)</span><input value={creativeUrl} onChange={(e) => setCreativeUrl(e.target.value)} placeholder="https://..." /></label>
             <label className="field">
               <span>App Destination</span>
               <select value={destinationTarget} onChange={(e) => setDestinationTarget(e.target.value)}>
@@ -790,29 +815,51 @@ export function AdsManagerTab(props: StudioSharedProps) {
               </select>
             </label>
             <label className="field"><span>Priority</span><input type="number" value={priority} onChange={(e) => setPriority(e.target.value)} /></label>
+            <label className="field"><span>Session Freq Cap</span><input type="number" min={1} value={frequencyCap} onChange={(e) => setFrequencyCap(e.target.value)} /></label>
+            <label className="field"><span>Per-User Daily Limit</span><input type="number" min={1} value={perUserLimit} onChange={(e) => setPerUserLimit(e.target.value)} /></label>
+            <label className="field"><span>Target Cities (CSV optional)</span><input value={targetCitiesCsv} onChange={(e) => setTargetCitiesCsv(e.target.value)} placeholder="Pune, Mumbai" /></label>
             <label className="field">
               <span>Status</span>
               <select value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="ACTIVE">ACTIVE</option><option value="PAUSED">PAUSED</option><option value="DRAFT">DRAFT</option>
               </select>
             </label>
-            <div style={{ display: 'flex', alignItems: 'end' }}>
-              <button className="btn" type="submit">Create Ad</button>
+            <div className="row" style={{ alignItems: 'end' }}>
+              <button className="btn" type="submit">{editingAdId ? 'Save Changes' : 'Create Ad'}</button>
+              {editingAdId && <button className="btn ghost" type="button" onClick={resetAdForm}>Cancel</button>}
             </div>
           </form>
 
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Title</th><th>Type</th><th>Status</th><th>Impressions</th><th>Clicks (CTR)</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Title</th><th>Type</th><th>Status</th><th>Impressions</th><th>Clicks (CTR)</th><th>Conv</th><th>Actions</th></tr></thead>
               <tbody>
-                {ads.map((a) => (
+                {ads.length === 0 ? (
+                  <tr><td colSpan={7} style={{ color: 'var(--muted)' }}>No ad campaigns created yet.</td></tr>
+                ) : ads.map((a) => (
                   <tr key={String(a.id)}>
                     <td><strong>{String(a.title)}</strong> <span className="badge info">{String(a.abVariant ?? 'A')}</span></td>
                     <td>{String(a.creativeType)}</td>
                     <td><span className={`badge ${a.status === 'ACTIVE' ? '' : 'warn'}`}>{String(a.status)}</span></td>
                     <td>{String(a.impressions ?? 0)}</td>
                     <td>{String(a.clicks ?? 0)} ({ctr(a.clicks, a.impressions)})</td>
+                    <td>{String(a.conversions ?? 0)}</td>
                     <td className="row">
+                      <button className="btn ghost sm" onClick={() => {
+                        setEditingAdId(String(a.id));
+                        setTitle(String(a.title ?? ''));
+                        setDescription(String(a.description ?? ''));
+                        setCtaLabel(String(a.ctaLabel ?? 'Explore'));
+                        setCreativeType(String(a.creativeType ?? 'NATIVE'));
+                        setCreativeUrl(String(a.creativeUrl ?? ''));
+                        setDestinationTarget(String(a.destinationTarget ?? '/subscription'));
+                        setAbVariant(String(a.abVariant ?? 'A'));
+                        setPriority(String(a.priority ?? 10));
+                        setFrequencyCap(String(a.frequencyCap ?? 5));
+                        setPerUserLimit(String(a.perUserLimit ?? 15));
+                        setTargetCitiesCsv(Array.isArray(a.targetCitiesJson) ? (a.targetCitiesJson as string[]).join(', ') : '');
+                        setStatus(String(a.status ?? 'ACTIVE'));
+                      }}>Edit</button>
                       <button className="btn ghost sm" onClick={async () => {
                         await apiFetch(`/admin/ads/${String(a.id)}`, {
                           method: 'PUT',
@@ -839,7 +886,7 @@ export function AdsManagerTab(props: StudioSharedProps) {
             <label className="field">
               <span>Safe Screen</span>
               <select value={screenKey} onChange={(e) => setScreenKey(e.target.value)}>
-                {['home', 'dashboard', 'khata', 'customers', 'products', 'reports', 'subscription', 'settings', 'more'].map((s) => (
+                {['home', 'khata', 'customers', 'products', 'reports', 'subscription', 'settings', 'more'].map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
@@ -896,6 +943,7 @@ export function AdsManagerTab(props: StudioSharedProps) {
 // ---------------------------------------------------------------------------
 export function BannersTab(props: StudioSharedProps) {
   const { token, banners, onReload, onToast, onConfirm } = props;
+  const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
@@ -903,36 +951,46 @@ export function BannersTab(props: StudioSharedProps) {
   const [placement, setPlacement] = useState('HOME_CAROUSEL');
   const [language, setLanguage] = useState('ALL');
   const [ctaLabel, setCtaLabel] = useState('Open');
-  const [ctaTarget, setCtaTarget] = useState('new_bill');
+  const [ctaTarget, setCtaTarget] = useState('/new-bill');
   const [imageUrl, setImageUrl] = useState('');
 
-  const createBanner = async (e: React.FormEvent) => {
+  const resetBannerForm = () => {
+    setEditingBannerId(null);
+    setTitle('');
+    setSubtitle('');
+    setBody('');
+    setType('PROMO');
+    setPlacement('HOME_CAROUSEL');
+    setLanguage('ALL');
+    setCtaLabel('Open');
+    setCtaTarget('/new-bill');
+    setImageUrl('');
+  };
+
+  const saveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch(
-        '/admin/banners',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title,
-            subtitle,
-            body,
-            type,
-            placement,
-            language,
-            ctaLabel,
-            ctaTarget,
-            imageUrl: imageUrl || undefined,
-            isActive: true,
-          }),
-        },
-        token,
-      );
-      setTitle('');
-      setSubtitle('');
-      setBody('');
+      const payload = {
+        title,
+        subtitle,
+        body,
+        type,
+        placement,
+        language,
+        ctaLabel,
+        ctaTarget,
+        imageUrl: imageUrl.trim() || undefined,
+        isActive: true,
+      };
+      if (editingBannerId) {
+        await apiFetch(`/admin/banners/${editingBannerId}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+        onToast('Banner updated.');
+      } else {
+        await apiFetch('/admin/banners', { method: 'POST', body: JSON.stringify(payload) }, token);
+        onToast('Banner created.');
+      }
+      resetBannerForm();
       await onReload();
-      onToast('Banner created.');
     } catch (err) {
       onToast((err as Error).message);
     }
@@ -945,18 +1003,19 @@ export function BannersTab(props: StudioSharedProps) {
         <button className="btn ghost sm" onClick={() => void downloadCsv('banners', token)}><Download size={14} /> Export CSV</button>
       </div>
 
-      <form onSubmit={createBanner} className="form-grid" style={{ marginBottom: 16 }}>
+      <form onSubmit={saveBanner} className="form-grid" style={{ marginBottom: 16 }}>
         <label className="field"><span>Title</span><input required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="field"><span>Subtitle</span><input value={subtitle} onChange={(e) => setSubtitle(e.target.value)} /></label>
         <label className="field"><span>Body</span><input required value={body} onChange={(e) => setBody(e.target.value)} /></label>
         <label className="field"><span>Type</span><select value={type} onChange={(e) => setType(e.target.value)}><option value="PROMO">PROMO</option><option value="INFO">INFO</option><option value="WARNING">WARNING</option></select></label>
-        <label className="field"><span>Placement</span><select value={placement} onChange={(e) => setPlacement(e.target.value)}><option value="HOME_CAROUSEL">HOME_CAROUSEL</option><option value="KHATA_TOP">KHATA_TOP</option><option value="MORE_TOP">MORE_TOP</option></select></label>
+        <label className="field"><span>Placement</span><select value={placement} onChange={(e) => setPlacement(e.target.value)}><option value="HOME_CAROUSEL">HOME_CAROUSEL</option><option value="KHATA_TOP">KHATA_TOP</option><option value="PRODUCTS_TOP">PRODUCTS_TOP</option><option value="REPORTS_TOP">REPORTS_TOP</option><option value="MORE_TOP">MORE_TOP</option></select></label>
         <label className="field"><span>Language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}><option value="ALL">ALL</option><option value="en">English</option><option value="hi">Hindi</option><option value="mr">Marathi</option></select></label>
         <label className="field"><span>CTA Label</span><input value={ctaLabel} onChange={(e) => setCtaLabel(e.target.value)} /></label>
         <label className="field"><span>CTA Destination</span><select value={ctaTarget} onChange={(e) => setCtaTarget(e.target.value)}>{APPROVED_DESTINATIONS.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
-        <label className="field"><span>Banner Image URL</span><input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://..." /></label>
-        <div style={{ display: 'flex', alignItems: 'end' }}>
-          <button className="btn" type="submit">Add Banner</button>
+        <label className="field"><span>Banner Image URL (HTTPS)</span><input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://..." /></label>
+        <div className="row" style={{ alignItems: 'end' }}>
+          <button className="btn" type="submit">{editingBannerId ? 'Save Banner' : 'Add Banner'}</button>
+          {editingBannerId && <button className="btn ghost" type="button" onClick={resetBannerForm}>Cancel</button>}
         </div>
       </form>
 
@@ -964,7 +1023,9 @@ export function BannersTab(props: StudioSharedProps) {
         <table>
           <thead><tr><th>Title</th><th>Placement</th><th>Lang</th><th>Stats (Imp/Click/CTR)</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
-            {banners.map((b) => (
+            {banners.length === 0 ? (
+              <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>No banners configured yet.</td></tr>
+            ) : banners.map((b) => (
               <tr key={String(b.id)}>
                 <td><strong>{String(b.title)}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(b.body)}</div></td>
                 <td>{String(b.placement ?? 'HOME_CAROUSEL')}</td>
@@ -972,6 +1033,18 @@ export function BannersTab(props: StudioSharedProps) {
                 <td>{String(b.impressions ?? 0)} / {String(b.clicks ?? 0)} ({ctr(b.clicks, b.impressions)})</td>
                 <td><span className={`badge ${b.isActive ? '' : 'off'}`}>{b.isActive ? 'ACTIVE' : 'PAUSED'}</span></td>
                 <td className="row">
+                  <button className="btn ghost sm" onClick={() => {
+                    setEditingBannerId(String(b.id));
+                    setTitle(String(b.title ?? ''));
+                    setSubtitle(String(b.subtitle ?? ''));
+                    setBody(String(b.body ?? ''));
+                    setType(String(b.type ?? 'PROMO'));
+                    setPlacement(String(b.placement ?? 'HOME_CAROUSEL'));
+                    setLanguage(String(b.language ?? 'ALL'));
+                    setCtaLabel(String(b.ctaLabel ?? 'Open'));
+                    setCtaTarget(String(b.ctaTarget ?? '/new-bill'));
+                    setImageUrl(String(b.imageUrl ?? ''));
+                  }}>Edit</button>
                   <button className="btn ghost sm" onClick={async () => {
                     await apiFetch(`/admin/banners/${String(b.id)}/status?active=${!b.isActive}`, { method: 'PATCH' }, token);
                     await onReload();

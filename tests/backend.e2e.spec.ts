@@ -694,12 +694,24 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     const livePage = await request(app.getHttpServer()).get('/api/v1/remote-config/pages/diwali-offer').expect(200);
     expect(livePage.body.title).toBe('Diwali Mega Offer');
 
-    // 4. Ads & Placement Safety Policy + Real Telemetry
+    // 4. Ads & Placement Safety Policy + City Targeting + Evaluate Endpoint + Real Telemetry
     await request(app.getHttpServer())
       .post('/api/v1/admin/ad-placements')
       .set('Authorization', `Bearer ${adminTok}`)
       .send({ slotKey: 'bad_upi', screenKey: 'upi_confirm', position: 'TOP' })
       .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ads')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ title: 'Unsafe Creative', creativeUrl: 'javascript:evil()', status: 'ACTIVE' })
+      .expect(400);
+
+    const blockedEval = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/ads/evaluate?screen=upi_confirm')
+      .expect(200);
+    expect(blockedEval.body.blocked).toBe(true);
+    expect(blockedEval.body.placements.length).toBe(0);
 
     const adRes = await request(app.getHttpServer())
       .post('/api/v1/admin/ads')
@@ -709,6 +721,7 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
         description: 'Automated WhatsApp invoices',
         ctaLabel: 'Explore',
         destinationTarget: 'subscription',
+        targetCitiesJson: ['Pune'],
         status: 'ACTIVE',
       })
       .expect(201);
@@ -718,6 +731,17 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .set('Authorization', `Bearer ${adminTok}`)
       .send({ slotKey: 'home_top', screenKey: 'home', position: 'TOP', campaignId: adRes.body.id, enabled: true })
       .expect(201);
+
+    const puneEval = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/ads/evaluate?screen=home&city=Pune')
+      .expect(200);
+    expect(puneEval.body.blocked).toBe(false);
+    expect(puneEval.body.placements.length).toBe(1);
+
+    const jaipurEval = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/ads/evaluate?screen=home&city=Jaipur')
+      .expect(200);
+    expect(jaipurEval.body.placements.length).toBe(0);
 
     await request(app.getHttpServer())
       .post('/api/v1/remote-config/telemetry')

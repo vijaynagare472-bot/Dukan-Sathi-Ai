@@ -835,6 +835,9 @@ export class AdminControlService {
     if (dto.destinationType === 'URL' || dto.destinationType === 'INTERNAL' || dto.destinationType === 'REMOTE_PAGE') {
       this.remoteConfig.validateDestination(dto.destinationTarget);
     }
+    if (dto.creativeUrl && dto.creativeUrl.trim() && !dto.creativeUrl.trim().startsWith('https://')) {
+      throw new BadRequestException('Ad creativeUrl must use HTTPS.');
+    }
     const data = {
       title: dto.title.trim(),
       description: dto.description ?? '',

@@ -361,7 +361,9 @@ export class RemoteConfigService {
     const lang = (params.lang || 'en').toLowerCase();
     const plan = (params.plan || 'FREE').toUpperCase();
     const role = (params.role || 'OWNER').toUpperCase();
-    const cacheKey = `${lang}|${plan}|${role}`;
+    const city = (params.city || '').trim().toLowerCase();
+    const category = (params.category || '').trim().toLowerCase();
+    const cacheKey = `${lang}|${plan}|${role}|${city}|${category}`;
     const hit = this.bundleCache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
       return hit.payload;
@@ -419,7 +421,13 @@ export class RemoteConfigService {
         if (c.startsAt && c.startsAt > now) return false;
         if (c.endsAt && c.endsAt < now) return false;
         if (params.plan && Array.isArray(c.targetPlansJson) && c.targetPlansJson.length > 0) {
-          if (!(c.targetPlansJson as string[]).includes(params.plan)) return false;
+          if (!(c.targetPlansJson as string[]).map((x) => x.toUpperCase()).includes(plan)) return false;
+        }
+        if (city && Array.isArray(c.targetCitiesJson) && c.targetCitiesJson.length > 0) {
+          if (!(c.targetCitiesJson as string[]).map((x) => x.trim().toLowerCase()).includes(city)) return false;
+        }
+        if (category && Array.isArray(c.targetCategoriesJson) && c.targetCategoriesJson.length > 0) {
+          if (!(c.targetCategoriesJson as string[]).map((x) => x.trim().toLowerCase()).includes(category)) return false;
         }
         return true;
       })
@@ -465,6 +473,19 @@ export class RemoteConfigService {
   async getNotifications(params: { lang?: string; plan?: string; role?: string }) {
     const bundle = (await this.getPublicBundle(params)) as { notifications: unknown[] };
     return bundle.notifications;
+  }
+
+  async evaluateAdSlot(params: { screen: string; lang?: string; plan?: string; city?: string; category?: string }) {
+    const cleanScreen = (params.screen || '').trim().toLowerCase();
+    if (DISALLOWED_AD_SCREENS.includes(cleanScreen as never)) {
+      return { screenKey: cleanScreen, blocked: true, placements: [] };
+    }
+    const bundle = (await this.getPublicBundle(params)) as { adPlacements: Array<{ screenKey: string }> };
+    return {
+      screenKey: cleanScreen,
+      blocked: false,
+      placements: bundle.adPlacements.filter((p) => p.screenKey.toLowerCase() === cleanScreen),
+    };
   }
 
   async getPageBySlug(slug: string) {
@@ -536,6 +557,18 @@ export class RemoteConfigController {
     @Query('role') role?: string,
   ) {
     return this.rc.getNotifications({ lang, plan, role });
+  }
+
+  @Get('ads/evaluate')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  evaluateAds(
+    @Query('screen') screen: string,
+    @Query('lang') lang?: string,
+    @Query('plan') plan?: string,
+    @Query('city') city?: string,
+    @Query('category') category?: string,
+  ) {
+    return this.rc.evaluateAdSlot({ screen, lang, plan, city, category });
   }
 
   @Get('pages/:slug')
