@@ -27,7 +27,7 @@ import {
   Tag,
   Users,
 } from 'lucide-react';
-import { AdminSession, apiFetch, loadSession, saveSession } from './api';
+import { AdminSession, apiFetch, downloadCsv, loadSession, saveSession } from './api';
 import {
   AdsManagerTab,
   BannersTab,
@@ -115,6 +115,8 @@ export function App() {
 
   // App state from backend
   const [loading, setLoading] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const [analyticsDays, setAnalyticsDays] = useState(30);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -247,7 +249,7 @@ export function App() {
         al,
       ] = await Promise.all([
         apiFetch<Rec>('/admin/overview', {}, tok),
-        safe(apiFetch<Rec>('/admin/analytics?days=30', {}, tok), {}),
+        safe(apiFetch<Rec>(`/admin/analytics?days=${analyticsDays}`, {}, tok), {}),
         safe(apiFetch<Rec>('/admin/system-health', {}, tok), {}),
         safe(apiFetch<{ revisions: Rec[]; currentPublished?: Rec; defaultConfig?: Rec }>('/admin/remote-config', {}, tok), { revisions: [] }),
         safe(apiFetch<Rec[]>('/admin/pages', {}, tok), []),
@@ -307,12 +309,13 @@ export function App() {
       setSecuritySummary(sec);
       setBackupStatus(bk);
       setAuditLogs(al);
+      setReloadSeq((n) => n + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [session, analyticsDays]);
 
   useEffect(() => {
     void loadAll();
@@ -400,6 +403,8 @@ export function App() {
   const opsProps = {
     token: session.accessToken,
     currentUserId: session.user.id,
+    reloadSeq,
+    systemHealth: health,
     users,
     businesses,
     staff,
@@ -429,6 +434,9 @@ export function App() {
   const bannersMetric = (analytics.banners ?? {}) as Rec;
   const syncMetric = (analytics.sync ?? {}) as Rec;
   const subBreakdown = Array.isArray(analytics.subscriptions) ? (analytics.subscriptions as Rec[]) : [];
+  const dailySeries = Array.isArray(analytics.dailySeries) ? (analytics.dailySeries as Rec[]) : [];
+  const paymentMethods = Array.isArray(analytics.paymentMethods) ? (analytics.paymentMethods as Rec[]) : [];
+  const versionDist = Array.isArray(analytics.versionDiagnosticsDistribution) ? (analytics.versionDiagnosticsDistribution as Rec[]) : [];
 
   return (
     <div className="layout">
@@ -498,13 +506,13 @@ export function App() {
           </div>
         )}
 
-        {(tab === 'overview' || tab === 'analytics') && (
+        {tab === 'overview' && (
           <div>
             <div className="grid">
               <div className="card">
                 <div className="stat-label">Registered Users (Active)</div>
                 <div className="stat-value">{String(usersMetric.total ?? overview.totalUsers ?? users.length)}</div>
-                <div className="stat-sub">Active: {String(usersMetric.active ?? 0)} • New 30d: {String(usersMetric.newRegistrations ?? 0)}</div>
+                <div className="stat-sub">Active: {String(usersMetric.active ?? 0)} • New {analyticsDays}d: {String(usersMetric.newRegistrations ?? 0)}</div>
               </div>
               <div className="card">
                 <div className="stat-label">Registered Shops (Active)</div>
@@ -514,7 +522,7 @@ export function App() {
               <div className="card">
                 <div className="stat-label">Collected GMV (Total Sales)</div>
                 <div className="stat-value">₹{Number(overview.totalGmvSales ?? salesMetric.periodTotal ?? 0).toLocaleString()}</div>
-                <div className="stat-sub">30d Sales: ₹{Number(salesMetric.periodTotal ?? 0).toLocaleString()} ({String(salesMetric.periodCount ?? overview.totalBillsCount ?? 0)} bills)</div>
+                <div className="stat-sub">{analyticsDays}d Sales: ₹{Number(salesMetric.periodTotal ?? 0).toLocaleString()} ({String(salesMetric.periodCount ?? overview.totalBillsCount ?? 0)} bills)</div>
               </div>
               <div className="card">
                 <div className="stat-label">Subscription Revenue</div>
@@ -528,7 +536,7 @@ export function App() {
               </div>
               <div className="card">
                 <div className="stat-label">Backend Health & Sync</div>
-                <div className="stat-value" style={{ fontSize: 19, color: health.status === 'ok' ? 'var(--ok)' : 'var(--amber)' }}>
+                <div className="stat-value" style={{ fontSize: 19, color: health.status === 'HEALTHY' || health.status === 'ok' ? 'var(--ok)' : 'var(--amber)' }}>
                   {String(health.status ?? 'ONLINE').toUpperCase()}
                 </div>
                 <div className="stat-sub">Open Tickets: {String(analytics.ticketsOpen ?? overview.openTickets ?? 0)} • Sync Fails: {String(syncMetric.failedOps ?? 0)}</div>
@@ -579,6 +587,141 @@ export function App() {
             </div>
           </div>
         )}
+
+        {tab === 'analytics' && (() => {
+          const maxSale = Math.max(1, ...dailySeries.map((d) => Number(d.salesTotal ?? 0)));
+          const maxSignups = Math.max(1, ...dailySeries.map((d) => Number(d.newUsers ?? 0) + Number(d.newShops ?? 0)));
+          const totalPay = Math.max(1, paymentMethods.reduce((s, p) => s + Number(p.amount ?? 0), 0));
+          return (
+            <div>
+              <div className="panel">
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+                  <div>
+                    <h3 className="section-title" style={{ marginBottom: 2 }}>Deep Analytics & Export Suite</h3>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>Live PostgreSQL time-series sales GMV, onboarding velocity & payment mix</div>
+                  </div>
+                  <div className="row">
+                    {[7, 14, 30].map((d) => (
+                      <button key={d} className={`btn sm ${analyticsDays === d ? '' : 'ghost'}`} onClick={() => setAnalyticsDays(d)}>
+                        {d} Days
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('sales', session.accessToken)}>Export Sales & GST CSV</button>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('users', session.accessToken)}>Export Users CSV</button>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('businesses', session.accessToken)}>Export Shops CSV</button>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('ads', session.accessToken)}>Export Ads A/B CSV</button>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('banners', session.accessToken)}>Export Banners CSV</button>
+                  <button className="btn ghost sm" onClick={() => void downloadCsv('audit-logs', session.accessToken)}>Export Audit Logs CSV</button>
+                </div>
+              </div>
+
+              <div className="grid">
+                <div className="panel">
+                  <h3 className="section-title">Daily Sales GMV ({analyticsDays}d)</h3>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+                    Total: ₹{Number(salesMetric.periodTotal ?? 0).toLocaleString()} across {String(salesMetric.periodCount ?? 0)} bills
+                  </div>
+                  {dailySeries.length === 0 ? (
+                    <div style={{ color: 'var(--muted)', fontSize: 13 }}>No sales recorded in window.</div>
+                  ) : (
+                    <svg viewBox="0 0 560 150" style={{ width: '100%', height: 150, display: 'block' }}>
+                      {dailySeries.map((pt, idx) => {
+                        const val = Number(pt.salesTotal ?? 0);
+                        const w = Math.max(4, 540 / dailySeries.length - 3);
+                        const x = 10 + idx * (540 / dailySeries.length);
+                        const h = Math.max(2, (val / maxSale) * 110);
+                        return (
+                          <g key={String(pt.date)}>
+                            <title>{`${String(pt.date)}: ₹${val.toLocaleString()} (${String(pt.billCount ?? 0)} bills)`}</title>
+                            <rect x={x} y={125 - h} width={w} height={h} rx={3} fill="var(--accent, #10b981)" opacity={val > 0 ? 0.9 : 0.22} />
+                          </g>
+                        );
+                      })}
+                      <line x1={8} y1={126} x2={552} y2={126} stroke="var(--border)" />
+                      <text x={10} y={142} fontSize={10} fill="currentColor" opacity={0.6}>{String(dailySeries[0]?.date ?? '')}</text>
+                      <text x={490} y={142} fontSize={10} fill="currentColor" opacity={0.6}>{String(dailySeries[dailySeries.length - 1]?.date ?? '')}</text>
+                    </svg>
+                  )}
+                </div>
+
+                <div className="panel">
+                  <h3 className="section-title">New Users & Shops Onboarding ({analyticsDays}d)</h3>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+                    New Users: {String(usersMetric.newRegistrations ?? 0)} • Active Shops: {String(shopsMetric.active ?? 0)}
+                  </div>
+                  {dailySeries.length === 0 ? (
+                    <div style={{ color: 'var(--muted)', fontSize: 13 }}>No registrations in window.</div>
+                  ) : (
+                    <svg viewBox="0 0 560 150" style={{ width: '100%', height: 150, display: 'block' }}>
+                      {dailySeries.map((pt, idx) => {
+                        const uVal = Number(pt.newUsers ?? 0);
+                        const sVal = Number(pt.newShops ?? 0);
+                        const step = 540 / dailySeries.length;
+                        const w = Math.max(3, step / 2 - 2);
+                        const x = 10 + idx * step;
+                        const hU = Math.max(2, (uVal / maxSignups) * 110);
+                        const hS = Math.max(2, (sVal / maxSignups) * 110);
+                        return (
+                          <g key={String(pt.date)}>
+                            <title>{`${String(pt.date)}: ${uVal} users, ${sVal} shops`}</title>
+                            <rect x={x} y={125 - hU} width={w} height={hU} rx={2} fill="#3b82f6" opacity={uVal > 0 ? 0.95 : 0.22} />
+                            <rect x={x + w + 1} y={125 - hS} width={w} height={hS} rx={2} fill="#f59e0b" opacity={sVal > 0 ? 0.95 : 0.22} />
+                          </g>
+                        );
+                      })}
+                      <line x1={8} y1={126} x2={552} y2={126} stroke="var(--border)" />
+                      <text x={10} y={142} fontSize={10} fill="#3b82f6">■ Users</text>
+                      <text x={70} y={142} fontSize={10} fill="#f59e0b">■ Shops</text>
+                    </svg>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid">
+                <div className="panel">
+                  <h3 className="section-title">Payment Methods Breakdown ({analyticsDays}d)</h3>
+                  {paymentMethods.length === 0 ? (
+                    <div style={{ color: 'var(--muted)', fontSize: 13 }}>No payment ledger entries in period.</div>
+                  ) : paymentMethods.map((pm) => {
+                    const amt = Number(pm.amount ?? 0);
+                    const pct = Math.round((amt / totalPay) * 100);
+                    return (
+                      <div key={String(pm.method)} style={{ marginBottom: 10 }}>
+                        <div className="row" style={{ justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                          <strong>{String(pm.method)}</strong>
+                          <span>₹{amt.toLocaleString()} ({pct}% • {String(pm.count ?? 0)} txns)</span>
+                        </div>
+                        <div style={{ height: 8, background: 'var(--surface-2)', borderRadius: 6, overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: '#10b981' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="panel">
+                  <h3 className="section-title">Error Diagnostics by App Version</h3>
+                  <table>
+                    <thead><tr><th>App Version</th><th>Crash / Error Reports</th></tr></thead>
+                    <tbody>
+                      {versionDist.length === 0 ? (
+                        <tr><td colSpan={2} style={{ color: 'var(--muted)' }}>Zero error diagnostics reported.</td></tr>
+                      ) : versionDist.map((v, i) => (
+                        <tr key={i}>
+                          <td><code>{String(v.appVersion || 'unknown')}</code></td>
+                          <td>{String(v._count ?? 0)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {tab === 'ui-builder' && <UiControlCenterTab {...studioProps} />}
         {tab === 'pages' && <PageBuilderTab {...studioProps} />}

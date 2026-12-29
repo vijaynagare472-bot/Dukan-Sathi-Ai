@@ -283,46 +283,72 @@ export class AdminService {
     };
   }
 
-  listBusinesses(search?: string) {
-    return this.prisma.business.findMany({
-      where: search ? { name: { contains: search, mode: 'insensitive' } } : {},
-      include: {
-        members: { where: { role: 'OWNER' }, select: { user: { select: { phone: true, email: true, displayName: true } } } },
-        subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { plan: true, status: true, endsAt: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+  private normalizePage(page?: string | number, limit?: string | number, maxLimit = 100) {
+    const p = Math.max(1, Number(page ?? 1) || 1);
+    const l = Math.min(maxLimit, Math.max(1, Number(limit ?? 25) || 25));
+    return { page: p, limit: l, skip: (p - 1) * l };
+  }
+
+  async listBusinesses(opts: { search?: string; status?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.search?.trim()) {
+      where.OR = [
+        { name: { contains: opts.search.trim(), mode: 'insensitive' } },
+        { city: { contains: opts.search.trim(), mode: 'insensitive' } },
+        { ownerMobile: { contains: opts.search.trim() } },
+      ];
+    }
+    if (opts.status === 'ACTIVE') where.isActive = true;
+    if (opts.status === 'SUSPENDED') where.isActive = false;
+    const include = {
+      members: { where: { role: 'OWNER' as never }, select: { user: { select: { phone: true, email: true, displayName: true } } } },
+      subscriptions: { orderBy: { createdAt: 'desc' as const }, take: 1, select: { plan: true, status: true, endsAt: true } },
+    };
+    if (!opts.page) {
+      return this.prisma.business.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, take: 200 });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.business.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      this.prisma.business.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   setBusinessActive(id: string, isActive: boolean) {
     return this.prisma.business.update({ where: { id }, data: { isActive } });
   }
 
-  listUsers(search?: string) {
-    return this.prisma.user.findMany({
-      where: search
-        ? {
-            OR: [
-              { displayName: { contains: search, mode: 'insensitive' } },
-              { email: { contains: search, mode: 'insensitive' } },
-              { phone: { contains: search } },
-            ],
-          }
-        : {},
-      select: {
-        id: true,
-        phone: true,
-        email: true,
-        displayName: true,
-        isSuperAdmin: true,
-        status: true,
-        createdAt: true,
-        memberships: { select: { businessId: true, role: true, isActive: true, business: { select: { name: true } } } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+  async listUsers(opts: { search?: string; status?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.search?.trim()) {
+      const s = opts.search.trim();
+      where.OR = [
+        { displayName: { contains: s, mode: 'insensitive' } },
+        { email: { contains: s, mode: 'insensitive' } },
+        { phone: { contains: s } },
+      ];
+    }
+    if (opts.status === 'ACTIVE' || opts.status === 'DISABLED') where.status = opts.status;
+    const select = {
+      id: true,
+      phone: true,
+      email: true,
+      displayName: true,
+      isSuperAdmin: true,
+      status: true,
+      createdAt: true,
+      memberships: { select: { businessId: true, role: true, isActive: true, business: { select: { name: true } } } },
+    };
+    if (!opts.page) {
+      return this.prisma.user.findMany({ where: where as never, select, orderBy: { createdAt: 'desc' }, take: 200 });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({ where: where as never, select, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      this.prisma.user.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   async updateUserStatus(id: string, dto: UpdateUserStatusDto, actorUserId?: string) {
@@ -341,26 +367,49 @@ export class AdminService {
     });
   }
 
-  listStaff() {
-    return this.prisma.businessMember.findMany({
-      include: {
-        user: { select: { id: true, email: true, phone: true, displayName: true, status: true } },
-        business: { select: { id: true, name: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 300,
-    });
+  async listStaff(opts: { search?: string; role?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.role?.trim()) where.role = opts.role.trim();
+    if (opts.search?.trim()) {
+      const s = opts.search.trim();
+      where.OR = [
+        { user: { displayName: { contains: s, mode: 'insensitive' } } },
+        { user: { email: { contains: s, mode: 'insensitive' } } },
+        { business: { name: { contains: s, mode: 'insensitive' } } },
+      ];
+    }
+    const include = {
+      user: { select: { id: true, email: true, phone: true, displayName: true, status: true } },
+      business: { select: { id: true, name: true } },
+    };
+    if (!opts.page) {
+      return this.prisma.businessMember.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, take: 300 });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.businessMember.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      this.prisma.businessMember.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
-  listSubscriptions() {
-    return this.prisma.subscription.findMany({
-      include: {
-        business: { select: { id: true, name: true, city: true, ownerMobile: true } },
-        paymentRecords: { orderBy: { createdAt: 'desc' }, take: 5 },
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: 200,
-    });
+  async listSubscriptions(opts: { status?: string; plan?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.status?.trim()) where.status = opts.status.trim();
+    if (opts.plan?.trim()) where.plan = opts.plan.trim();
+    const include = {
+      business: { select: { id: true, name: true, city: true, ownerMobile: true } },
+      paymentRecords: { orderBy: { createdAt: 'desc' as const }, take: 5 },
+    };
+    if (!opts.page) {
+      return this.prisma.subscription.findMany({ where: where as never, include, orderBy: { updatedAt: 'desc' }, take: 200 });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.subscription.findMany({ where: where as never, include, orderBy: { updatedAt: 'desc' }, skip, take: limit }),
+      this.prisma.subscription.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   async setBusinessSubscription(businessId: string, dto: AdminSubscriptionDto) {
@@ -444,20 +493,83 @@ export class AdminService {
     return { configs, recentMessages };
   }
 
-  listTickets(status?: string) {
-    return this.prisma.supportTicket.findMany({
-      where: status ? { status } : {},
-      include: { business: { select: { id: true, name: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
+  async listTickets(opts: { status?: string; search?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.status?.trim()) where.status = opts.status.trim();
+    if (opts.search?.trim()) {
+      const s = opts.search.trim();
+      where.OR = [
+        { problemDescription: { contains: s, mode: 'insensitive' } },
+        { customerName: { contains: s, mode: 'insensitive' } },
+        { errorRefId: { contains: s, mode: 'insensitive' } },
+        { assignedStaff: { contains: s, mode: 'insensitive' } },
+      ];
+    }
+    const include = {
+      business: { select: { id: true, name: true } },
+      user: { select: { id: true, email: true, displayName: true } },
+    };
+    if (!opts.page) {
+      return this.prisma.supportTicket.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, take: 200 });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.supportTicket.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      this.prisma.supportTicket.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
-  updateTicket(id: string, dto: UpdateSupportTicketDto) {
-    return this.prisma.supportTicket.update({
+  async updateTicket(id: string, dto: UpdateSupportTicketDto, actorUserId?: string) {
+    const updated = await this.prisma.supportTicket.update({
       where: { id },
       data: dto,
     });
+    if (actorUserId) {
+      await this.prisma.auditLog.create({
+        data: {
+          userId: actorUserId,
+          businessId: updated.businessId,
+          action: 'UPDATE',
+          entityType: 'SupportTicket',
+          entityId: updated.id,
+          after: {
+            status: updated.status,
+            assignedStaff: updated.assignedStaff,
+            hasAdminReply: Boolean(updated.adminReply?.trim()),
+            hasInternalNotes: Boolean(updated.internalNotes?.trim()),
+          },
+        },
+      });
+    }
+    return updated;
+  }
+
+  async listDiagnostics(opts: { feature?: string; category?: string; appVersion?: string; search?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.feature?.trim()) where.feature = opts.feature.trim();
+    if (opts.category?.trim()) where.category = opts.category.trim();
+    if (opts.appVersion?.trim()) where.appVersion = opts.appVersion.trim();
+    if (opts.search?.trim()) {
+      const s = opts.search.trim();
+      where.OR = [
+        { refId: { contains: s, mode: 'insensitive' } },
+        { internalMessage: { contains: s, mode: 'insensitive' } },
+        { deviceInfo: { contains: s, mode: 'insensitive' } },
+      ];
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page ?? 1, opts.limit ?? 30);
+    const [items, total] = await Promise.all([
+      this.prisma.errorDiagnostic.findMany({
+        where: where as never,
+        include: { business: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.errorDiagnostic.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   listBanners() {
@@ -649,11 +761,34 @@ export class AdminService {
     return { since, byDay, topBusinesses };
   }
 
-  auditLogs(take: number) {
-    return this.prisma.auditLog.findMany({
-      orderBy: { createdAt: 'desc' },
-      take,
-    });
+  async auditLogs(opts: { take?: number; action?: string; entityType?: string; userId?: string; search?: string; page?: string; limit?: string } = {}) {
+    const where: Record<string, unknown> = {};
+    if (opts.action?.trim()) where.action = opts.action.trim().toUpperCase();
+    if (opts.entityType?.trim()) where.entityType = { contains: opts.entityType.trim(), mode: 'insensitive' };
+    if (opts.userId?.trim()) where.userId = opts.userId.trim();
+    if (opts.search?.trim()) {
+      const s = opts.search.trim();
+      where.OR = [
+        { entityType: { contains: s, mode: 'insensitive' } },
+        { entityId: { contains: s, mode: 'insensitive' } },
+        { user: { email: { contains: s, mode: 'insensitive' } } },
+      ];
+    }
+    const include = { user: { select: { id: true, email: true, displayName: true } } };
+    if (!opts.page) {
+      return this.prisma.auditLog.findMany({
+        where: where as never,
+        include,
+        orderBy: { createdAt: 'desc' },
+        take: Math.min(500, Math.max(1, opts.take ?? 100)),
+      });
+    }
+    const { page, limit, skip } = this.normalizePage(opts.page, opts.limit);
+    const [items, total] = await Promise.all([
+      this.prisma.auditLog.findMany({ where: where as never, include, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+      this.prisma.auditLog.count({ where: where as never }),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 }
 
@@ -668,8 +803,13 @@ export class AdminController {
   }
 
   @Get('businesses')
-  businesses(@Query('search') search?: string) {
-    return this.admin.listBusinesses(search);
+  businesses(
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listBusinesses({ search, status, page, limit });
   }
 
   @Patch('businesses/:id/status')
@@ -678,8 +818,13 @@ export class AdminController {
   }
 
   @Get('users')
-  users(@Query('search') search?: string) {
-    return this.admin.listUsers(search);
+  users(
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listUsers({ search, status, page, limit });
   }
 
   @Patch('users/:id/status')
@@ -688,13 +833,23 @@ export class AdminController {
   }
 
   @Get('staff')
-  staff() {
-    return this.admin.listStaff();
+  staff(
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listStaff({ search, role, page, limit });
   }
 
   @Get('subscriptions')
-  subscriptions() {
-    return this.admin.listSubscriptions();
+  subscriptions(
+    @Query('status') status?: string,
+    @Query('plan') plan?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listSubscriptions({ status, plan, page, limit });
   }
 
   @Put('subscriptions/:businessId')
@@ -723,13 +878,34 @@ export class AdminController {
   }
 
   @Get('support/tickets')
-  tickets(@Query('status') status?: string) {
-    return this.admin.listTickets(status);
+  tickets(
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listTickets({ status, search, page, limit });
   }
 
   @Patch('support/tickets/:id')
-  updateTicket(@Param('id') id: string, @Body() dto: UpdateSupportTicketDto) {
-    return this.admin.updateTicket(id, dto);
+  updateTicket(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateSupportTicketDto,
+  ) {
+    return this.admin.updateTicket(id, dto, actor.userId);
+  }
+
+  @Get('diagnostics')
+  diagnostics(
+    @Query('feature') feature?: string,
+    @Query('category') category?: string,
+    @Query('appVersion') appVersion?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.listDiagnostics({ feature, category, appVersion, search, page, limit });
   }
 
   @Get('banners')
@@ -793,8 +969,24 @@ export class AdminController {
   }
 
   @Get('audit-logs')
-  auditLogs(@Query('take') take?: string) {
-    return this.admin.auditLogs(Number(take ?? 100));
+  auditLogs(
+    @Query('take') take?: string,
+    @Query('action') action?: string,
+    @Query('entityType') entityType?: string,
+    @Query('userId') userId?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.auditLogs({
+      take: take ? Number(take) : undefined,
+      action,
+      entityType,
+      userId,
+      search,
+      page,
+      limit,
+    });
   }
 }
 

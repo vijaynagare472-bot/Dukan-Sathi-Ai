@@ -3,15 +3,18 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Injectable,
   Module,
   NotFoundException,
   Param,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { Throttle } from '@nestjs/throttler';
-import { IsEnum, IsObject, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 
 export const ALLOWED_PAGE_SECTION_TYPES = [
@@ -105,11 +108,35 @@ export const DEFAULT_REMOTE_CONFIG = {
     },
     billing: {
       title: 'New Bill',
+      subtitle: 'Fast billing with automatic GST',
       ctaText: 'Save & Print Bill',
       emptyText: 'No products added yet',
+      showPromoBanner: true,
+    },
+    khata: {
+      title: 'Udhar Khata',
+      subtitle: 'Customer credit & due balance',
+      ctaText: 'Add customer',
+      emptyText: 'No customers yet',
+      showPromoBanner: true,
+    },
+    stock: {
+      title: 'Stock & Products',
+      subtitle: 'Manage inventory, rates & photos',
+      ctaText: 'Add item',
+      emptyText: 'No items in stock',
+      showPromoBanner: true,
+    },
+    reports: {
+      title: 'Reports & GST',
+      subtitle: 'Profit, loss & GSTR-1 summary',
+      ctaText: 'Export GSTR-1',
+      showPromoBanner: true,
     },
     more: {
       title: 'More & Settings',
+      subtitle: 'Security, sync, backup & help',
+      showPromoBanner: true,
       showRemotePagesSection: true,
       showHelpCenterLink: true,
     },
@@ -155,11 +182,15 @@ export class TelemetryDto {
 
 @Injectable()
 export class RemoteConfigService {
-  private readonly bundleCache = new Map<string, { expiresAt: number; payload: unknown }>();
+  private readonly bundleCache = new Map<string, { expiresAt: number; etag: string; payload: unknown }>();
+  private seeded = false;
+  private lastPromoteAt = 0;
+
   constructor(private readonly prisma: PrismaService) {}
 
   invalidateCache() {
     this.bundleCache.clear();
+    this.lastPromoteAt = 0;
   }
 
   validateDestination(dest?: string | null) {
@@ -211,6 +242,7 @@ export class RemoteConfigService {
   }
 
   async ensureSeedDefaults() {
+    if (this.seeded) return;
     const revCount = await this.prisma.remoteConfigRevision.count();
     if (revCount === 0) {
       await this.prisma.remoteConfigRevision.create({
@@ -317,10 +349,14 @@ export class RemoteConfigService {
         ],
       });
     }
+    this.seeded = true;
   }
 
-  /** Promotes due SCHEDULED items and expires past-end campaigns/banners/notifications cleanly. */
-  async promoteScheduled() {
+  /** Promotes due SCHEDULED items and expires past-end campaigns/banners/notifications cleanly (throttled every 30s unless invalidated). */
+  async promoteScheduled(force = false) {
+    const nowMs = Date.now();
+    if (!force && nowMs - this.lastPromoteAt < 30_000) return;
+    this.lastPromoteAt = nowMs;
     const now = new Date();
     let mutated = false;
 
@@ -388,20 +424,23 @@ export class RemoteConfigService {
     }
   }
 
-  async getPublicBundle(params: { version?: string; lang?: string; plan?: string; role?: string; city?: string; category?: string }) {
-    await this.ensureSeedDefaults();
-    await this.promoteScheduled();
-    const now = new Date();
+  async getPublicBundleWithMeta(params: { version?: string; lang?: string; plan?: string; role?: string; city?: string; category?: string }) {
     const lang = (params.lang || 'en').toLowerCase();
     const plan = (params.plan || 'FREE').toUpperCase();
     const role = (params.role || 'OWNER').toUpperCase();
     const city = (params.city || '').trim().toLowerCase();
     const category = (params.category || '').trim().toLowerCase();
     const cacheKey = `${lang}|${plan}|${role}|${city}|${category}`;
+
+    // Check zero-cost in-memory TTL cache BEFORE touching PostgreSQL
     const hit = this.bundleCache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
-      return hit.payload;
+      return { payload: hit.payload, etag: hit.etag };
     }
+
+    await this.ensureSeedDefaults();
+    await this.promoteScheduled();
+    const now = new Date();
 
     const [revision, theme, features, banners, placements, pages, versionCfg, notifications, plans, cms] = await Promise.all([
       this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } }),
@@ -502,8 +541,14 @@ export class RemoteConfigService {
       plans,
       cms,
     };
-    this.bundleCache.set(cacheKey, { expiresAt: Date.now() + 15_000, payload: bundle });
-    return bundle;
+    const etag = `"${crypto.createHash('sha1').update(JSON.stringify(bundle)).digest('hex')}"`;
+    this.bundleCache.set(cacheKey, { expiresAt: Date.now() + 30_000, etag, payload: bundle });
+    return { payload: bundle, etag };
+  }
+
+  async getPublicBundle(params: { version?: string; lang?: string; plan?: string; role?: string; city?: string; category?: string }) {
+    const res = await this.getPublicBundleWithMeta(params);
+    return res.payload;
   }
 
   async getNotifications(params: { lang?: string; plan?: string; role?: string }) {
@@ -574,7 +619,9 @@ export class RemoteConfigController {
 
   @Get('bundle')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
-  bundle(
+  async bundle(
+    @Headers('if-none-match') ifNoneMatch?: string,
+    @Res({ passthrough: true }) res?: { setHeader: (k: string, v: string) => void; status: (code: number) => void },
     @Query('version') version?: string,
     @Query('lang') lang?: string,
     @Query('plan') plan?: string,
@@ -582,7 +629,14 @@ export class RemoteConfigController {
     @Query('city') city?: string,
     @Query('category') category?: string,
   ) {
-    return this.rc.getPublicBundle({ version, lang, plan, role, city, category });
+    const { payload, etag } = await this.rc.getPublicBundleWithMeta({ version, lang, plan, role, city, category });
+    res?.setHeader('ETag', etag);
+    res?.setHeader('Cache-Control', 'public, max-age=15');
+    if (ifNoneMatch && ifNoneMatch.replace(/W\//, '') === etag) {
+      res?.status(304);
+      return;
+    }
+    return payload;
   }
 
   @Get('notifications')

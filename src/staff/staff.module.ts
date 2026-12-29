@@ -3,6 +3,7 @@ import { Injectable, Module, NotFoundException } from '@nestjs/common';
 import { IsDateString, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -174,7 +175,7 @@ export class StaffService {
 }
 
 @Controller('staff')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 @Roles('OWNER', 'MANAGER', 'ACCOUNTANT')
 export class StaffController {
   constructor(private readonly staff: StaffService) {}

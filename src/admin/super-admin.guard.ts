@@ -16,7 +16,6 @@ export class SuperAdminGuard implements CanActivate {
     }
     if (dbUser.isSuperAdmin) return true;
 
-    // Also allow delegated RBAC role assignments for active admin staff
     const assignments = await this.prisma.adminRoleAssignment.findMany({
       where: { userId: user.userId },
       include: { role: true },
@@ -31,35 +30,62 @@ export class SuperAdminGuard implements CanActivate {
     }
     if (permissions.has('*')) return true;
 
-    // Map route prefix/method to required granular permission
     const path = String(request.route?.path ?? request.url ?? '').toLowerCase();
     const method = String(request.method ?? 'GET').toUpperCase();
     const write = method !== 'GET';
-    const required =
-      path.includes('analytics') || path.includes('overview') ? 'analytics:read'
-      : path.includes('export') ? 'export:read'
-      : path.includes('remote-config') ? (write ? 'ui_builder:write' : 'analytics:read')
-      : path.includes('pages') ? (write ? 'pages:write' : 'analytics:read')
-      : path.includes('ads') || path.includes('ad-placements') ? (write ? 'ads:write' : 'analytics:read')
-      : path.includes('banners') ? (write ? 'banners:write' : 'analytics:read')
-      : path.includes('themes') ? (write ? 'themes:publish' : 'analytics:read')
-      : path.includes('features') ? (write ? 'features:write' : 'analytics:read')
-      : path.includes('users') ? (write ? 'users:write' : 'analytics:read')
-      : path.includes('businesses') ? (write ? 'shops:write' : 'analytics:read')
-      : path.includes('staff') ? (write ? 'staff:write' : 'analytics:read')
-      : path.includes('rbac') ? 'rbac:write'
-      : path.includes('subscriptions') || path.includes('plans') || path.includes('coupons') ? (write ? 'finance:write' : 'analytics:read')
-      : path.includes('notifications') ? (write ? 'notifications:publish' : 'analytics:read')
-      : path.includes('cms') ? (write ? 'cms:write' : 'analytics:read')
-      : path.includes('media') ? (write ? 'media:write' : 'analytics:read')
-      : path.includes('app-versions') ? (write ? 'releases:write' : 'analytics:read')
-      : path.includes('support') ? (write ? 'support:write' : 'analytics:read')
-      : path.includes('security') || path.includes('audit-logs') || path.includes('system-health') ? 'security:read'
-      : path.includes('backups') ? 'backups:execute'
-      : 'analytics:read';
 
-    if (!permissions.has(required)) {
-      throw new ForbiddenException(`Missing RBAC permission: ${required}`);
+    // Map every admin route to exact granular permissions (read vs write vs publish)
+    let accepted: string[];
+    if (path.includes('analytics') || path.includes('overview')) {
+      accepted = ['analytics:read'];
+    } else if (path.includes('export')) {
+      accepted = ['export:read'];
+    } else if (path.includes('remote-config/publish') || path.includes('remote-config/rollback') || path.includes('emergency-kill-switch')) {
+      accepted = ['ui_builder:publish'];
+    } else if (path.includes('remote-config')) {
+      accepted = write ? ['ui_builder:write', 'navigation:write'] : ['analytics:read', 'ui_builder:write'];
+    } else if (path.includes('pages')) {
+      accepted = write ? ['pages:write', 'pages:publish'] : ['analytics:read', 'pages:write'];
+    } else if (path.includes('ads') || path.includes('ad-placements')) {
+      accepted = write ? ['ads:write'] : ['analytics:read', 'ads:write'];
+    } else if (path.includes('banners')) {
+      accepted = write ? ['banners:write'] : ['analytics:read', 'banners:write'];
+    } else if (path.includes('themes')) {
+      accepted = write ? ['themes:publish'] : ['analytics:read', 'themes:publish'];
+    } else if (path.includes('features')) {
+      accepted = write ? ['features:write'] : ['analytics:read', 'features:write'];
+    } else if (path.includes('users')) {
+      accepted = write ? ['users:write'] : ['users:read', 'users:write', 'analytics:read'];
+    } else if (path.includes('businesses')) {
+      accepted = write ? ['shops:write'] : ['shops:read', 'shops:write', 'analytics:read'];
+    } else if (path.includes('staff')) {
+      accepted = write ? ['staff:write'] : ['staff:write', 'analytics:read'];
+    } else if (path.includes('rbac')) {
+      accepted = ['rbac:write'];
+    } else if (path.includes('subscriptions') || path.includes('plans') || path.includes('coupons') || path.includes('referrals')) {
+      accepted = write ? ['finance:write'] : ['finance:write', 'analytics:read'];
+    } else if (path.includes('notifications')) {
+      accepted = write ? ['notifications:publish'] : ['analytics:read', 'notifications:publish'];
+    } else if (path.includes('cms')) {
+      accepted = write ? ['cms:write'] : ['analytics:read', 'cms:write'];
+    } else if (path.includes('whatsapp')) {
+      accepted = ['whatsapp:read'];
+    } else if (path.includes('media')) {
+      accepted = write ? ['media:write'] : ['analytics:read', 'media:write'];
+    } else if (path.includes('app-versions')) {
+      accepted = write ? ['releases:write'] : ['analytics:read', 'releases:write'];
+    } else if (path.includes('support')) {
+      accepted = write ? ['support:write'] : ['support:write', 'analytics:read'];
+    } else if (path.includes('security') || path.includes('audit-logs') || path.includes('system-health') || path.includes('diagnostics')) {
+      accepted = ['security:read'];
+    } else if (path.includes('backups')) {
+      accepted = write ? ['backups:execute'] : ['backups:read', 'backups:execute'];
+    } else {
+      accepted = ['analytics:read'];
+    }
+
+    if (!accepted.some((perm) => permissions.has(perm))) {
+      throw new ForbiddenException(`Missing RBAC permission: ${accepted.join(' or ')}`);
     }
     return true;
   }

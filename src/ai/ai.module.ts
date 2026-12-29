@@ -3,6 +3,7 @@ import { ForbiddenException, Injectable, Module, NotFoundException } from '@nest
 import { IsString, MinLength } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -283,7 +284,7 @@ export class AiService {
 }
 
 @Controller('ai')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 @Roles('OWNER', 'MANAGER')
 export class AiController {
   constructor(private readonly ai: AiService) {}

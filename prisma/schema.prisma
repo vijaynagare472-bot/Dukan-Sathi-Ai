@@ -688,6 +688,9 @@ model AuditLog {
   user     User?     @relation(fields: [userId], references: [id])
 
   @@index([businessId, createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, createdAt])
+  @@index([userId, createdAt])
   @@map("audit_logs")
 }
 
@@ -734,16 +737,18 @@ model Subscription {
 }
 
 model PaymentRecord {
-  id            String   @id @default(cuid())
-  businessId    String
+  id             String   @id @default(cuid())
+  businessId     String
   subscriptionId String?
   razorpayOrderId    String?
   razorpayPaymentId  String?
   razorpaySignature  String?
-  amount        Decimal  @db.Decimal(12, 2)
-  currency      String   @default("INR")
-  status        String   @default("CREATED")
-  createdAt     DateTime @default(now())
+  couponCode     String?
+  discountAmount Decimal? @db.Decimal(12, 2)
+  amount         Decimal  @db.Decimal(12, 2)
+  currency       String   @default("INR")
+  status         String   @default("CREATED")
+  createdAt      DateTime @default(now())
 
   business     Business      @relation(fields: [businessId], references: [id])
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
@@ -933,6 +938,7 @@ model SupportTicket {
 
   @@unique([businessId, idempotencyKey])
   @@index([businessId, status])
+  @@index([status, createdAt])
   @@map("support_tickets")
 }
 
@@ -951,6 +957,8 @@ model ErrorDiagnostic {
   business Business @relation(fields: [businessId], references: [id])
 
   @@index([businessId, createdAt])
+  @@index([appVersion, createdAt])
+  @@index([createdAt])
   @@map("error_diagnostics")
 }
 
@@ -1025,6 +1033,7 @@ model NotificationBanner {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  @@index([isActive, language, priority])
   @@map("notification_banners")
 }
 
@@ -1131,6 +1140,7 @@ model AdCampaign {
   placements           AdPlacement[]
 
   @@index([status, priority])
+  @@index([status, startsAt, endsAt])
   @@map("ad_campaigns")
 }
 
@@ -1188,6 +1198,7 @@ model AdminNotification {
   updatedAt         DateTime  @updatedAt
 
   @@index([status, createdAt])
+  @@index([status, language, publishedAt])
   @@map("admin_notifications")
 }
 

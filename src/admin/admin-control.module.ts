@@ -46,14 +46,14 @@ import { SuperAdminGuard } from './super-admin.guard';
 
 export const SYSTEM_ADMIN_ROLES = [
   { code: 'SUPER_ADMIN', name: 'Super Admin', permissions: ['*'], description: 'Full platform & security control' },
-  { code: 'ADMIN', name: 'Platform Admin', permissions: ['analytics:read', 'users:write', 'shops:write', 'staff:write', 'features:write', 'banners:write', 'ads:write', 'cms:write', 'notifications:publish', 'support:write'], description: 'Day-to-day operations & content management' },
-  { code: 'OPERATIONS_ADMIN', name: 'Operations Admin', permissions: ['analytics:read', 'users:write', 'shops:write', 'staff:write', 'support:write'], description: 'Shop, staff & user operations' },
-  { code: 'CONTENT_MANAGER', name: 'Content Manager', permissions: ['cms:write', 'banners:write', 'ui_builder:write', 'media:write'], description: 'CMS articles, banners & screen UI drafts' },
+  { code: 'ADMIN', name: 'Platform Admin', permissions: ['analytics:read', 'users:read', 'users:write', 'shops:read', 'shops:write', 'staff:write', 'features:write', 'banners:write', 'ads:write', 'cms:write', 'notifications:publish', 'support:write', 'whatsapp:read', 'backups:read'], description: 'Day-to-day operations & content management' },
+  { code: 'OPERATIONS_ADMIN', name: 'Operations Admin', permissions: ['analytics:read', 'users:read', 'users:write', 'shops:read', 'shops:write', 'staff:write', 'support:write'], description: 'Shop, staff & user operations' },
+  { code: 'CONTENT_MANAGER', name: 'Content Manager', permissions: ['analytics:read', 'cms:write', 'banners:write', 'ui_builder:write', 'pages:write', 'media:write'], description: 'CMS articles, banners & screen UI drafts' },
   { code: 'AD_MANAGER', name: 'Advertisement Manager', permissions: ['ads:write', 'banners:write', 'media:write', 'analytics:read'], description: 'Ad campaigns, placements & CTR reporting' },
   { code: 'MARKETING_MANAGER', name: 'Marketing Manager', permissions: ['notifications:publish', 'banners:write', 'ads:write', 'analytics:read'], description: 'Offers, coupons & push/in-app campaigns' },
   { code: 'FINANCE_MANAGER', name: 'Finance Manager', permissions: ['finance:write', 'analytics:read', 'export:read'], description: 'Subscription plans, coupons & payment logs' },
-  { code: 'SUPPORT_MANAGER', name: 'Support Manager', permissions: ['support:write', 'users:read', 'shops:read'], description: 'Tickets & diagnostics triage' },
-  { code: 'TECHNICAL_MANAGER', name: 'Technical Manager', permissions: ['features:write', 'releases:write', 'security:read', 'backups:read'], description: 'App versions, flags & system health' },
+  { code: 'SUPPORT_MANAGER', name: 'Support Manager', permissions: ['analytics:read', 'support:write', 'users:read', 'shops:read'], description: 'Tickets & diagnostics triage' },
+  { code: 'TECHNICAL_MANAGER', name: 'Technical Manager', permissions: ['analytics:read', 'features:write', 'releases:write', 'security:read', 'backups:read'], description: 'App versions, flags & system health' },
   { code: 'ANALYST', name: 'Analyst', permissions: ['analytics:read', 'export:read'], description: 'Read-only metrics & CSV exports' },
   { code: 'READ_ONLY', name: 'Read-Only Admin', permissions: ['analytics:read'], description: 'View-only executive dashboard access' },
 ] as const;
@@ -69,7 +69,9 @@ export const ALL_GRANULAR_PERMISSIONS = [
   'themes:publish',
   'features:write',
   'navigation:write',
+  'users:read',
   'users:write',
+  'shops:read',
   'shops:write',
   'staff:write',
   'rbac:write',
@@ -81,6 +83,7 @@ export const ALL_GRANULAR_PERMISSIONS = [
   'releases:write',
   'support:write',
   'security:read',
+  'backups:read',
   'backups:execute',
   'export:read',
 ] as const;
@@ -606,6 +609,51 @@ export class AdminControlService {
       }),
     ]);
 
+    const [recentSales, recentUsers, recentBusinesses, paymentBreakdown] = await Promise.all([
+      this.prisma.sale.findMany({
+        where: { createdAt: { gte: since }, status: { not: 'CANCELLED' } },
+        select: { createdAt: true, total: true, taxTotal: true },
+      }),
+      this.prisma.user.findMany({
+        where: { createdAt: { gte: since } },
+        select: { createdAt: true },
+      }),
+      this.prisma.business.findMany({
+        where: { createdAt: { gte: since } },
+        select: { createdAt: true },
+      }),
+      this.prisma.payment.groupBy({
+        by: ['method'],
+        where: { paidAt: { gte: since }, direction: 'IN' },
+        _sum: { amount: true },
+        _count: true,
+      }),
+    ]);
+
+    const buckets = new Map<string, { date: string; salesTotal: number; taxTotal: number; billCount: number; newUsers: number; newShops: number }>();
+    const clampedDays = Math.min(90, Math.max(1, days));
+    for (let i = clampedDays - 1; i >= 0; i -= 1) {
+      const d = new Date(now.getTime() - i * 86_400_000).toISOString().slice(0, 10);
+      buckets.set(d, { date: d, salesTotal: 0, taxTotal: 0, billCount: 0, newUsers: 0, newShops: 0 });
+    }
+    for (const s of recentSales) {
+      const d = s.createdAt.toISOString().slice(0, 10);
+      const b = buckets.get(d);
+      if (b) {
+        b.salesTotal = Number((b.salesTotal + Number(s.total)).toFixed(2));
+        b.taxTotal = Number((b.taxTotal + Number(s.taxTotal)).toFixed(2));
+        b.billCount += 1;
+      }
+    }
+    for (const u of recentUsers) {
+      const b = buckets.get(u.createdAt.toISOString().slice(0, 10));
+      if (b) b.newUsers += 1;
+    }
+    for (const bz of recentBusinesses) {
+      const b = buckets.get(bz.createdAt.toISOString().slice(0, 10));
+      if (b) b.newShops += 1;
+    }
+
     const adImp = adsAgg._sum.impressions ?? 0;
     const adClicks = adsAgg._sum.clicks ?? 0;
     const banImp = bannersAgg._sum.impressions ?? 0;
@@ -617,6 +665,12 @@ export class AdminControlService {
       shops: { total: shopsTotal, active: shopsActive, staffCount },
       sales: { periodTotal: Number(salesAgg._sum.total ?? 0), periodCount: salesAgg._count },
       subscriptions: subStats,
+      dailySeries: Array.from(buckets.values()),
+      paymentMethods: paymentBreakdown.map((p) => ({
+        method: p.method,
+        amount: Number(p._sum?.amount ?? 0),
+        count: p._count,
+      })),
       ads: {
         impressions: adImp,
         clicks: adClicks,
@@ -637,7 +691,7 @@ export class AdminControlService {
   async exportCsv(entity: string) {
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     if (entity === 'users') {
-      const rows = await this.prisma.user.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const rows = await this.prisma.user.findMany({ take: 5000, orderBy: { createdAt: 'desc' } });
       const lines = ['id,email,phone,displayName,status,isSuperAdmin,createdAt'];
       for (const r of rows) {
         lines.push([r.id, r.email, r.phone, r.displayName, r.status, r.isSuperAdmin, r.createdAt.toISOString()].map(esc).join(','));
@@ -645,10 +699,22 @@ export class AdminControlService {
       return lines.join('\n');
     }
     if (entity === 'businesses') {
-      const rows = await this.prisma.business.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const rows = await this.prisma.business.findMany({ take: 5000, orderBy: { createdAt: 'desc' } });
       const lines = ['id,name,businessType,city,ownerMobile,isActive,createdAt'];
       for (const r of rows) {
         lines.push([r.id, r.name, r.businessType, r.city, r.ownerMobile, r.isActive, r.createdAt.toISOString()].map(esc).join(','));
+      }
+      return lines.join('\n');
+    }
+    if (entity === 'sales') {
+      const rows = await this.prisma.sale.findMany({
+        take: 5000,
+        orderBy: { createdAt: 'desc' },
+        include: { business: { select: { name: true, gstin: true } } },
+      });
+      const lines = ['invoiceNumber,businessName,gstin,subtotal,taxTotal,discount,total,paidAmount,status,createdAt'];
+      for (const r of rows) {
+        lines.push([r.invoiceNumber, r.business?.name ?? '', r.business?.gstin ?? '', r.subtotal, r.taxTotal, r.discountTotal, r.total, r.paidAmount, r.status, r.createdAt.toISOString()].map(esc).join(','));
       }
       return lines.join('\n');
     }
@@ -671,7 +737,7 @@ export class AdminControlService {
       return lines.join('\n');
     }
     if (entity === 'audit-logs') {
-      const rows = await this.prisma.auditLog.findMany({ take: 1000, orderBy: { createdAt: 'desc' } });
+      const rows = await this.prisma.auditLog.findMany({ take: 5000, orderBy: { createdAt: 'desc' } });
       const lines = ['id,userId,action,entityType,entityId,createdAt'];
       for (const r of rows) {
         lines.push([r.id, r.userId, r.action, r.entityType, r.entityId, r.createdAt.toISOString()].map(esc).join(','));

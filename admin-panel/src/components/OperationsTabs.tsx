@@ -1,11 +1,21 @@
-import React, { useState } from 'react';
-import { Download, KeyRound, Lock, Plus, RefreshCw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Download, KeyRound, Lock, Plus, RefreshCw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { apiFetch, downloadCsv, uploadMediaViaPresign } from '../api';
 import type { Rec } from './StudioTabs';
+
+interface PagedResponse {
+  items: Rec[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
 
 export interface OpsSharedProps {
   token: string;
   currentUserId: string;
+  reloadSeq?: number;
+  systemHealth?: Rec;
   users: Rec[];
   businesses: Rec[];
   staff: Rec[];
@@ -28,12 +38,37 @@ export interface OpsSharedProps {
   onConfirm: (title: string, message: string, action: () => Promise<void>) => void;
 }
 
+function ServerPager(props: { page: number; totalPages: number; total: number; onChange: (next: number) => void }) {
+  return (
+    <div className="row" style={{ justifyContent: 'space-between', marginTop: 10, fontSize: 12.5, color: 'var(--muted)' }}>
+      <span>Showing page {props.page} of {props.totalPages} ({props.total} total)</span>
+      <div className="row">
+        <button className="btn ghost sm" disabled={props.page <= 1} onClick={() => props.onChange(props.page - 1)}>Prev</button>
+        <button className="btn ghost sm" disabled={props.page >= props.totalPages} onClick={() => props.onChange(props.page + 1)}>Next</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
-// 1. USERS, SHOPS & STAFF
+// 1. USERS, SHOPS & STAFF (SERVER-SIDE PAGINATION + SEARCH)
 // ---------------------------------------------------------------------------
 export function UsersAndShopsTab(props: OpsSharedProps) {
-  const { token, currentUserId, users, businesses, staff, onReload, onToast, onConfirm } = props;
+  const { token, currentUserId, reloadSeq = 0, users, businesses, staff, onReload, onToast, onConfirm } = props;
   const [userQuery, setUserQuery] = useState('');
+  const [userStatus, setUserStatus] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const [pagedUsers, setPagedUsers] = useState<PagedResponse | null>(null);
+
+  const [bizQuery, setBizQuery] = useState('');
+  const [bizStatus, setBizStatus] = useState('');
+  const [bizPage, setBizPage] = useState(1);
+  const [pagedBusinesses, setPagedBusinesses] = useState<PagedResponse | null>(null);
+
+  const [staffQuery, setStaffQuery] = useState('');
+  const [staffPage, setStaffPage] = useState(1);
+  const [pagedStaff, setPagedStaff] = useState<PagedResponse | null>(null);
+
   const [editUserId, setEditUserId] = useState<string | null>(null);
   const [editDisplayName, setEditDisplayName] = useState('');
 
@@ -45,28 +80,47 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
   const [staffEmailOrPhone, setStaffEmailOrPhone] = useState('');
   const [staffRole, setStaffRole] = useState('STAFF');
 
-  const filteredUsers = users.filter((u) => {
-    const q = userQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(u.displayName ?? '').toLowerCase().includes(q) ||
-      String(u.email ?? '').toLowerCase().includes(q) ||
-      String(u.phone ?? '').toLowerCase().includes(q)
-    );
-  });
+  useEffect(() => {
+    const qs = new URLSearchParams({ page: String(userPage), limit: '25' });
+    if (userQuery.trim()) qs.set('search', userQuery.trim());
+    if (userStatus) qs.set('status', userStatus);
+    void apiFetch<PagedResponse>(`/admin/users?${qs.toString()}`, {}, token).then(setPagedUsers).catch(() => {});
+  }, [token, userPage, userQuery, userStatus, reloadSeq]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams({ page: String(bizPage), limit: '25' });
+    if (bizQuery.trim()) qs.set('search', bizQuery.trim());
+    if (bizStatus) qs.set('status', bizStatus);
+    void apiFetch<PagedResponse>(`/admin/businesses?${qs.toString()}`, {}, token).then(setPagedBusinesses).catch(() => {});
+  }, [token, bizPage, bizQuery, bizStatus, reloadSeq]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams({ page: String(staffPage), limit: '25' });
+    if (staffQuery.trim()) qs.set('search', staffQuery.trim());
+    void apiFetch<PagedResponse>(`/admin/staff?${qs.toString()}`, {}, token).then(setPagedStaff).catch(() => {});
+  }, [token, staffPage, staffQuery, reloadSeq]);
+
+  const userRows = pagedUsers?.items ?? users;
+  const bizRows = pagedBusinesses?.items ?? businesses;
+  const staffRows = pagedStaff?.items ?? staff;
 
   return (
     <div>
       <div className="panel">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-          <h3 className="section-title" style={{ marginBottom: 0 }}>Registered Users ({filteredUsers.length})</h3>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Registered Users ({pagedUsers?.total ?? userRows.length})</h3>
           <div className="row">
             <input
               placeholder="Search name, email, phone..."
               value={userQuery}
-              onChange={(e) => setUserQuery(e.target.value)}
-              style={{ width: 230 }}
+              onChange={(e) => { setUserQuery(e.target.value); setUserPage(1); }}
+              style={{ width: 210 }}
             />
+            <select value={userStatus} onChange={(e) => { setUserStatus(e.target.value); setUserPage(1); }} style={{ width: 130 }}>
+              <option value="">All Status</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="DISABLED">DISABLED</option>
+            </select>
             <button className="btn ghost sm" onClick={() => void downloadCsv('users', token)}>
               <Download size={14} /> Export CSV
             </button>
@@ -100,7 +154,7 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
           <table>
             <thead><tr><th>User</th><th>Contact</th><th>Status</th><th>Role</th><th>Actions</th></tr></thead>
             <tbody>
-              {filteredUsers.map((u) => {
+              {userRows.map((u) => {
                 const isSelf = String(u.id) === currentUserId;
                 return (
                   <tr key={String(u.id)}>
@@ -143,12 +197,21 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
             </tbody>
           </table>
         </div>
+        {pagedUsers && <ServerPager page={pagedUsers.page} totalPages={pagedUsers.totalPages} total={pagedUsers.total} onChange={setUserPage} />}
       </div>
 
       <div className="panel">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-          <h3 className="section-title" style={{ marginBottom: 0 }}>Shops / Businesses ({businesses.length})</h3>
-          <button className="btn ghost sm" onClick={() => void downloadCsv('businesses', token)}><Download size={14} /> Export Shops</button>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Shops / Businesses ({pagedBusinesses?.total ?? bizRows.length})</h3>
+          <div className="row">
+            <input placeholder="Search shop, city, mobile..." value={bizQuery} onChange={(e) => { setBizQuery(e.target.value); setBizPage(1); }} style={{ width: 200 }} />
+            <select value={bizStatus} onChange={(e) => { setBizStatus(e.target.value); setBizPage(1); }} style={{ width: 130 }}>
+              <option value="">All Status</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="SUSPENDED">SUSPENDED</option>
+            </select>
+            <button className="btn ghost sm" onClick={() => void downloadCsv('businesses', token)}><Download size={14} /> Export Shops</button>
+          </div>
         </div>
 
         <form
@@ -181,7 +244,7 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
           <table>
             <thead><tr><th>Shop Name</th><th>Owner</th><th>City</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
-              {businesses.map((b) => {
+              {bizRows.map((b) => {
                 const members = Array.isArray(b.members) ? (b.members as Rec[]) : [];
                 const owner = members[0]?.user as Rec | undefined;
                 const active = Boolean(b.isActive);
@@ -214,10 +277,14 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
             </tbody>
           </table>
         </div>
+        {pagedBusinesses && <ServerPager page={pagedBusinesses.page} totalPages={pagedBusinesses.totalPages} total={pagedBusinesses.total} onChange={setBizPage} />}
       </div>
 
       <div className="panel">
-        <h3 className="section-title">Shop Staff & Members ({staff.length})</h3>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Shop Staff & Members ({pagedStaff?.total ?? staffRows.length})</h3>
+          <input placeholder="Search staff or shop..." value={staffQuery} onChange={(e) => { setStaffQuery(e.target.value); setStaffPage(1); }} style={{ width: 200 }} />
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -257,7 +324,7 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
           <table>
             <thead><tr><th>User</th><th>Shop</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
-              {staff.map((m) => {
+              {staffRows.map((m) => {
                 const u = m.user as Rec | undefined;
                 const b = m.business as Rec | undefined;
                 return (
@@ -278,6 +345,7 @@ export function UsersAndShopsTab(props: OpsSharedProps) {
             </tbody>
           </table>
         </div>
+        {pagedStaff && <ServerPager page={pagedStaff.page} totalPages={pagedStaff.totalPages} total={pagedStaff.total} onChange={setStaffPage} />}
       </div>
     </div>
   );
@@ -815,12 +883,61 @@ export function MediaLibraryTab(props: OpsSharedProps) {
 // 6. RELEASES, WHATSAPP, SUPPORT, SECURITY & BACKUPS
 // ---------------------------------------------------------------------------
 export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' | 'whatsapp' | 'support' | 'security' | 'backups' }) {
-  const { subTab, token, appVersions, whatsapp, tickets, securitySummary, backupStatus, auditLogs, onReload, onToast, onConfirm } = props;
-  const [minVer, setMinVer] = useState('1.0.0');
-  const [latestVer, setLatestVer] = useState('1.0.0');
+  const { subTab, token, reloadSeq = 0, systemHealth = {}, appVersions, whatsapp, tickets, securitySummary, backupStatus, auditLogs, onReload, onToast, onConfirm } = props;
+  const [minVer, setMinVer] = useState('8.0.0');
+  const [latestVer, setLatestVer] = useState('8.0.0');
   const [forceUpdate, setForceUpdate] = useState(false);
   const [maintMode, setMaintMode] = useState(false);
   const [notes, setNotes] = useState('');
+
+  // Support ticket triage state
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('');
+  const [ticketQuery, setTicketQuery] = useState('');
+  const [ticketPage, setTicketPage] = useState(1);
+  const [pagedTickets, setPagedTickets] = useState<PagedResponse | null>(null);
+  const [editingTicketId, setEditingTicketId] = useState<string | null>(null);
+  const [tStatus, setTStatus] = useState('IN_PROGRESS');
+  const [tAssign, setTAssign] = useState('');
+  const [tReply, setTReply] = useState('');
+  const [tNotes, setTNotes] = useState('');
+
+  // Audit log filter + pagination state
+  const [auditAction, setAuditAction] = useState('');
+  const [auditEntity, setAuditEntity] = useState('');
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [pagedAudits, setPagedAudits] = useState<PagedResponse | null>(null);
+
+  // Diagnostics pagination + filter state
+  const [diagFeature, setDiagFeature] = useState('');
+  const [diagQuery, setDiagQuery] = useState('');
+  const [diagPage, setDiagPage] = useState(1);
+  const [pagedDiags, setPagedDiags] = useState<PagedResponse | null>(null);
+
+  useEffect(() => {
+    if (subTab !== 'support') return;
+    const qs = new URLSearchParams({ page: String(ticketPage), limit: '25' });
+    if (ticketStatusFilter) qs.set('status', ticketStatusFilter);
+    if (ticketQuery.trim()) qs.set('search', ticketQuery.trim());
+    void apiFetch<PagedResponse>(`/admin/support/tickets?${qs.toString()}`, {}, token).then(setPagedTickets).catch(() => {});
+  }, [subTab, token, ticketPage, ticketStatusFilter, ticketQuery, reloadSeq]);
+
+  useEffect(() => {
+    if (subTab !== 'security') return;
+    const qs = new URLSearchParams({ page: String(auditPage), limit: '25' });
+    if (auditAction) qs.set('action', auditAction);
+    if (auditEntity.trim()) qs.set('entityType', auditEntity.trim());
+    if (auditQuery.trim()) qs.set('search', auditQuery.trim());
+    void apiFetch<PagedResponse>(`/admin/audit-logs?${qs.toString()}`, {}, token).then(setPagedAudits).catch(() => {});
+  }, [subTab, token, auditPage, auditAction, auditEntity, auditQuery, reloadSeq]);
+
+  useEffect(() => {
+    if (subTab !== 'backups') return;
+    const qs = new URLSearchParams({ page: String(diagPage), limit: '25' });
+    if (diagFeature.trim()) qs.set('feature', diagFeature.trim());
+    if (diagQuery.trim()) qs.set('search', diagQuery.trim());
+    void apiFetch<PagedResponse>(`/admin/diagnostics?${qs.toString()}`, {}, token).then(setPagedDiags).catch(() => {});
+  }, [subTab, token, diagPage, diagFeature, diagQuery, reloadSeq]);
 
   if (subTab === 'releases') {
     return (
@@ -863,17 +980,25 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
 
   if (subTab === 'whatsapp') {
     const configs = (whatsapp.configs as Rec[] | undefined) ?? [];
-    const logs = (whatsapp.recentLogs as Rec[] | undefined) ?? [];
+    const logs = (whatsapp.recentMessages as Rec[] | undefined) ?? (whatsapp.recentLogs as Rec[] | undefined) ?? [];
     return (
       <div>
         <div className="panel">
           <h3 className="section-title">WhatsApp Business Configs ({configs.length})</h3>
           <table>
-            <thead><tr><th>Shop ID</th><th>WABA ID</th><th>Phone Number ID</th><th>Status</th></tr></thead>
+            <thead><tr><th>Shop</th><th>WABA ID</th><th>Phone Number</th><th>Status</th></tr></thead>
             <tbody>
-              {configs.map((c) => (
-                <tr key={String(c.id)}><td>{String(c.businessId)}</td><td>{String(c.wabaId ?? '-')}</td><td>{String(c.phoneNumberId ?? '-')}</td><td><span className="badge">{c.isActive ? 'ACTIVE' : 'OFF'}</span></td></tr>
-              ))}
+              {configs.map((c) => {
+                const biz = c.business as Rec | undefined;
+                return (
+                  <tr key={String(c.id)}>
+                    <td>{String(biz?.name ?? c.businessId)}</td>
+                    <td>{String(c.wabaId ?? c.verifiedName ?? '-')}</td>
+                    <td>{String(c.displayPhoneNumber || c.phoneNumberId || '-')}</td>
+                    <td><span className={`badge ${c.connectionStatus === 'CONFIGURED' || c.isActive ? '' : 'off'}`}>{String(c.connectionStatus ?? (c.isActive ? 'ACTIVE' : 'OFF'))}</span></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -893,29 +1018,111 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
   }
 
   if (subTab === 'support') {
+    const rows = pagedTickets?.items ?? tickets;
     return (
       <div className="panel">
-        <h3 className="section-title">Support Tickets ({tickets.length})</h3>
-        <table>
-          <thead><tr><th>Subject</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            {tickets.map((t) => (
-              <tr key={String(t.id)}>
-                <td><strong>{String(t.subject)}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(t.description ?? '')}</div></td>
-                <td>{String(t.priority)}</td>
-                <td><span className={`badge ${t.status === 'RESOLVED' ? '' : 'warn'}`}>{String(t.status)}</span></td>
-                <td className="row">
-                  {t.status !== 'RESOLVED' && (
-                    <button className="btn sm" onClick={async () => {
-                      await apiFetch(`/admin/support/tickets/${String(t.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'RESOLVED' }) }, token);
-                      await onReload();
-                    }}>Resolve</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Support Tickets ({pagedTickets?.total ?? rows.length})</h3>
+          <div className="row">
+            <input placeholder="Search description, ref, staff..." value={ticketQuery} onChange={(e) => { setTicketQuery(e.target.value); setTicketPage(1); }} style={{ width: 220 }} />
+            <select value={ticketStatusFilter} onChange={(e) => { setTicketStatusFilter(e.target.value); setTicketPage(1); }} style={{ width: 170 }}>
+              <option value="">All Statuses</option>
+              {['OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'].map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {editingTicketId && (
+          <div className="panel" style={{ background: 'var(--surface-2)', marginBottom: 14 }}>
+            <h4 style={{ marginTop: 0, marginBottom: 10 }}>Reply, Assign & Internal Notes (ID: {editingTicketId.slice(-8)})</h4>
+            <div className="form-grid" style={{ marginBottom: 10 }}>
+              <label className="field">
+                <span>Status</span>
+                <select value={tStatus} onChange={(e) => setTStatus(e.target.value)}>
+                  {['OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'].map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Assigned Staff</span>
+                <input value={tAssign} onChange={(e) => setTAssign(e.target.value)} placeholder="ops@dukansathi.in" />
+              </label>
+            </div>
+            <label className="field" style={{ marginBottom: 10 }}>
+              <span>Admin Reply (Visible to Merchant)</span>
+              <textarea rows={2} value={tReply} onChange={(e) => setTReply(e.target.value)} placeholder="Write clear reply sent to merchant app..." />
+            </label>
+            <label className="field" style={{ marginBottom: 10 }}>
+              <span>Internal Notes (Staff Only — Stripped from Merchant API)</span>
+              <textarea rows={2} value={tNotes} onChange={(e) => setTNotes(e.target.value)} placeholder="Private root-cause notes..." />
+            </label>
+            <div className="row">
+              <button className="btn sm" onClick={async () => {
+                await apiFetch(`/admin/support/tickets/${editingTicketId}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({
+                    status: tStatus,
+                    assignedStaff: tAssign,
+                    adminReply: tReply,
+                    internalNotes: tNotes,
+                  }),
+                }, token);
+                setEditingTicketId(null);
+                await onReload();
+                onToast('Support ticket updated & audited.');
+              }}>Save Ticket Update</button>
+              <button className="btn ghost sm" onClick={() => setEditingTicketId(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Shop & Problem</th><th>Category / Ref</th><th>Assigned</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No support tickets match filter.</td></tr>
+              ) : rows.map((t) => {
+                const biz = t.business as Rec | undefined;
+                return (
+                  <tr key={String(t.id)}>
+                    <td>
+                      <strong>{String(biz?.name ?? t.customerName ?? 'Merchant')}</strong>
+                      <div style={{ fontSize: 12.5 }}>{String(t.problemDescription ?? t.subject ?? '')}</div>
+                      {Boolean(t.adminReply) && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ok)', marginTop: 3 }}>Reply: {String(t.adminReply)}</div>
+                      )}
+                      {Boolean(t.internalNotes) && (
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>Internal: {String(t.internalNotes)}</div>
+                      )}
+                    </td>
+                    <td>
+                      <div><span className="badge info">{String(t.category ?? 'general')}</span></div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{String(t.feature ?? '')} {t.errorRefId ? `• ${String(t.errorRefId)}` : ''}</div>
+                    </td>
+                    <td>{String(t.assignedStaff || '-')}</td>
+                    <td><span className={`badge ${t.status === 'RESOLVED' || t.status === 'CLOSED' ? '' : 'warn'}`}>{String(t.status)}</span></td>
+                    <td className="row">
+                      <button className="btn ghost sm" onClick={() => {
+                        setEditingTicketId(String(t.id));
+                        setTStatus(String(t.status ?? 'IN_PROGRESS'));
+                        setTAssign(String(t.assignedStaff ?? ''));
+                        setTReply(String(t.adminReply ?? ''));
+                        setTNotes(String(t.internalNotes ?? ''));
+                      }}>Reply / Notes</button>
+                      {t.status !== 'RESOLVED' && (
+                        <button className="btn sm" onClick={async () => {
+                          await apiFetch(`/admin/support/tickets/${String(t.id)}`, { method: 'PATCH', body: JSON.stringify({ status: 'RESOLVED' }) }, token);
+                          await onReload();
+                        }}>Resolve</button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {pagedTickets && <ServerPager page={pagedTickets.page} totalPages={pagedTickets.totalPages} total={pagedTickets.total} onChange={setTicketPage} />}
       </div>
     );
   }
@@ -923,6 +1130,8 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
   if (subTab === 'backups') {
     const recCounts = (backupStatus.recordCounts as Rec | undefined) ?? {};
     const mediaBackups = (backupStatus.mediaBackupAssets as Rec[] | undefined) ?? [];
+    const fallbackDiags = (systemHealth.recentDiagnostics as Rec[] | undefined) ?? [];
+    const diagRows = pagedDiags?.items ?? fallbackDiags;
     return (
       <div>
         <div className="panel">
@@ -935,6 +1144,39 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
             <div className="card"><div className="stat-label">Total Sync Ops</div><div className="stat-value">{String(recCounts.syncOperations ?? 0)}</div></div>
           </div>
         </div>
+
+        <div className="panel">
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+            <h3 className="section-title" style={{ marginBottom: 0 }}>
+              <AlertTriangle size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              App Error & Crash Diagnostics Console ({pagedDiags?.total ?? diagRows.length})
+            </h3>
+            <div className="row">
+              <input placeholder="Filter feature (e.g. invoice)" value={diagFeature} onChange={(e) => { setDiagFeature(e.target.value); setDiagPage(1); }} style={{ width: 170 }} />
+              <input placeholder="Search ERR ref or message..." value={diagQuery} onChange={(e) => { setDiagQuery(e.target.value); setDiagPage(1); }} style={{ width: 210 }} />
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Ref ID</th><th>App / Feature</th><th>Message</th><th>Device</th><th>Reported</th></tr></thead>
+              <tbody>
+                {diagRows.length === 0 ? (
+                  <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No error diagnostics logged.</td></tr>
+                ) : diagRows.map((d) => (
+                  <tr key={String(d.id)}>
+                    <td><code>{String(d.refId)}</code></td>
+                    <td>{String(d.appVersion || 'v8')} • <span className="badge info">{String(d.feature)}</span></td>
+                    <td style={{ fontSize: 12, maxWidth: 340 }}>{String(d.internalMessage)}</td>
+                    <td style={{ fontSize: 11.5 }}>{String(d.deviceInfo || '-')}</td>
+                    <td style={{ fontSize: 11.5 }}>{new Date(String(d.createdAt)).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pagedDiags && <ServerPager page={pagedDiags.page} totalPages={pagedDiags.totalPages} total={pagedDiags.total} onChange={setDiagPage} />}
+        </div>
+
         <div className="panel">
           <h3 className="section-title">Uploaded Media & Doc Backups ({mediaBackups.length})</h3>
           <table>
@@ -956,6 +1198,7 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
 
   // Security & Audit Logs
   const activeSessions = (securitySummary.activeSessions as Rec[] | undefined) ?? [];
+  const auditRows = pagedAudits?.items ?? auditLogs;
   return (
     <div>
       <div className="panel">
@@ -994,19 +1237,27 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
 
       <div className="panel">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-          <h3 className="section-title" style={{ marginBottom: 0 }}>Audit Logs (Secrets Automatically Redacted)</h3>
-          <button className="btn ghost sm" onClick={() => void onReload()}><RefreshCw size={13} /> Refresh</button>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Audit Logs ({pagedAudits?.total ?? auditRows.length})</h3>
+          <div className="row">
+            <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setAuditPage(1); }} style={{ width: 130 }}>
+              <option value="">All Actions</option>
+              {['CREATE', 'UPDATE', 'DELETE', 'CANCEL', 'LOGIN', 'AI_ACTION'].map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <input placeholder="Entity (e.g. SupportTicket)" value={auditEntity} onChange={(e) => { setAuditEntity(e.target.value); setAuditPage(1); }} style={{ width: 160 }} />
+            <input placeholder="Search actor email / entity ID..." value={auditQuery} onChange={(e) => { setAuditQuery(e.target.value); setAuditPage(1); }} style={{ width: 190 }} />
+            <button className="btn ghost sm" onClick={() => void onReload()}><RefreshCw size={13} /> Refresh</button>
+          </div>
         </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
             <tbody>
-              {auditLogs.map((l) => {
+              {auditRows.map((l) => {
                 const u = l.user as Rec | undefined;
                 return (
                   <tr key={String(l.id)}>
                     <td>{new Date(String(l.createdAt)).toLocaleString()}</td>
-                    <td>{String(u?.email ?? u?.displayName ?? l.userId)}</td>
+                    <td>{String(u?.email ?? u?.displayName ?? l.userId ?? 'system')}</td>
                     <td><span className="badge info">{String(l.action)}</span></td>
                     <td>{String(l.entityType)}</td>
                     <td style={{ fontSize: 11.5, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1018,6 +1269,7 @@ export function OpsAndSecurityTab(props: OpsSharedProps & { subTab: 'releases' |
             </tbody>
           </table>
         </div>
+        {pagedAudits && <ServerPager page={pagedAudits.page} totalPages={pagedAudits.totalPages} total={pagedAudits.total} onChange={setAuditPage} />}
       </div>
     </div>
   );

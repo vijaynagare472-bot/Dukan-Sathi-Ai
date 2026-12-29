@@ -3,6 +3,7 @@ import { Injectable, Module, NotFoundException } from '@nestjs/common';
 import { IsOptional, IsString, MinLength } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -87,7 +88,7 @@ export class SuppliersService {
 }
 
 @Controller('suppliers')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 export class SuppliersController {
   constructor(private readonly suppliers: SuppliersService) {}
 

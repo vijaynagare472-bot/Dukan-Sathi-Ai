@@ -4,6 +4,7 @@ import { IsArray, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength,
 import { Type } from 'class-transformer';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -316,7 +317,7 @@ export class RestaurantService {
 }
 
 @Controller('restaurant')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 export class RestaurantController {
   constructor(private readonly restaurant: RestaurantService) {}
 

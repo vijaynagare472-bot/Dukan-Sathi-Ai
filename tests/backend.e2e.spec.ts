@@ -934,5 +934,127 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .expect(200);
     expect(feedAfterSched.body.some((n: { id: string }) => n.id === schedNotif.body.id)).toBe(true);
     expect(feedAfterSched.body.some((n: { id: string }) => n.id === expNotif.body.id)).toBe(false);
+
+    // 8. Stabilization: ETag 304 caching, Diagnostics, Ticket reply/notes isolation, Paginated Admin APIs, RBAC & Analytics time-series
+    const bundleWithTag = await request(app.getHttpServer()).get('/api/v1/remote-config/bundle').expect(200);
+    const etag = bundleWithTag.headers.etag;
+    expect(etag).toBeTruthy();
+    await request(app.getHttpServer())
+      .get('/api/v1/remote-config/bundle')
+      .set('If-None-Match', etag)
+      .expect(304);
+
+    // Merchant creates diagnostic + support ticket; Admin adds reply + internalNotes; merchant never sees internalNotes
+    const diagRes = await request(app.getHttpServer())
+      .post('/api/v1/support/diagnostics')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ internalMessage: 'Null check in printer preview', feature: 'invoice', category: 'ui', appVersion: '8.0.0' })
+      .expect(201);
+    expect(diagRes.body.errorRefId).toMatch(/^ERR-/);
+
+    const ticketCreated = await request(app.getHttpServer())
+      .post('/api/v1/support/tickets')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        customerName: 'Rajesh Sharma',
+        customerMobile: '9876543210',
+        errorRefId: diagRes.body.errorRefId,
+        problemDescription: 'Printer did not connect over Bluetooth',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/admin/support/tickets/${ticketCreated.body.id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        status: 'WAITING_FOR_CUSTOMER',
+        assignedStaff: 'ops@dukansathi.in',
+        adminReply: 'Please re-pair printer in Bluetooth settings.',
+        internalNotes: 'VIP shopkeeper — monitor closely',
+      })
+      .expect(200);
+
+    const merchantTickets = await request(app.getHttpServer())
+      .get('/api/v1/support/tickets')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    const foundTkt = merchantTickets.body.find((t: { id: string }) => t.id === ticketCreated.body.id);
+    expect(foundTkt.adminReply).toBe('Please re-pair printer in Bluetooth settings.');
+    expect(foundTkt.internalNotes).toBeUndefined();
+
+    // Server-side pagination + diagnostics + audit-log filters + dailySeries analytics
+    const pagedUsers = await request(app.getHttpServer())
+      .get('/api/v1/admin/users?page=1&limit=2')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(Array.isArray(pagedUsers.body.items)).toBe(true);
+    expect(pagedUsers.body.total).toBeGreaterThanOrEqual(2);
+    expect(pagedUsers.body.limit).toBe(2);
+
+    const pagedAudits = await request(app.getHttpServer())
+      .get('/api/v1/admin/audit-logs?page=1&limit=10&entityType=SupportTicket')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(pagedAudits.body.items.some((a: { entityId: string }) => a.entityId === ticketCreated.body.id)).toBe(true);
+
+    const pagedDiag = await request(app.getHttpServer())
+      .get('/api/v1/admin/diagnostics?page=1&limit=10&feature=invoice')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(pagedDiag.body.items.some((d: { refId: string }) => d.refId === diagRes.body.errorRefId)).toBe(true);
+
+    const analyticsFull = await request(app.getHttpServer())
+      .get('/api/v1/admin/analytics?days=7')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(Array.isArray(analyticsFull.body.dailySeries)).toBe(true);
+    expect(analyticsFull.body.dailySeries.length).toBe(7);
+
+    // Granular RBAC check: analyst cannot view diagnostics/whatsapp/backups
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/diagnostics')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/whatsapp')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/backups/status')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .expect(403);
+
+    // Subscriptions + Coupon integration
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/plans')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        code: 'PRO',
+        name: 'Dukan Sathi Pro',
+        monthlyPrice: 399,
+        yearlyPrice: 3999,
+        trialDays: 14,
+        featuresJson: ['Billing', 'Sync'],
+        limitsJson: { maxStaff: 10 },
+        isActive: true,
+      })
+      .expect(201);
+    const plansResp = await request(app.getHttpServer())
+      .get('/api/v1/subscriptions/plans')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(plansResp.body.some((p: { plan: string; pricePerMonth: number }) => p.plan === 'PRO' && p.pricePerMonth === 399)).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/coupons')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ code: 'SAVE25', discountType: 'PERCENT', discountValue: 25, applicablePlan: 'PRO', isActive: true })
+      .expect(201);
+    const couponCheck = await request(app.getHttpServer())
+      .post('/api/v1/support/coupons/validate')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ code: 'SAVE25', plan: 'PRO' })
+      .expect(201);
+    expect(couponCheck.body.discountValue).toBe(25);
   });
 });

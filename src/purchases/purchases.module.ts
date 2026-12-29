@@ -4,6 +4,7 @@ import { IsArray, IsEnum, IsNumber, IsOptional, IsString, Min, ValidateNested } 
 import { Type } from 'class-transformer';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -222,7 +223,7 @@ class PaymentDto {
 }
 
 @Controller('purchases')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 @Roles('OWNER', 'MANAGER', 'ACCOUNTANT')
 export class PurchasesController {
   constructor(private readonly purchases: PurchasesService) {}

@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, Module, NotFoundEx
 import { IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -18,8 +19,16 @@ export const PLAN_PRICES: Record<string, number> = {
 };
 
 export class CheckoutDto {
-  @IsEnum(['STARTER', 'PRO', 'PREMIUM_AI'])
+  @IsEnum(['STARTER', 'PRO', 'PREMIUM_AI', 'ENTERPRISE'])
   plan: string;
+
+  @IsOptional()
+  @IsEnum(['MONTHLY', 'YEARLY'])
+  billingCycle?: 'MONTHLY' | 'YEARLY';
+
+  @IsOptional()
+  @IsString()
+  couponCode?: string;
 }
 
 export class VerifyDto {
@@ -42,10 +51,29 @@ export class SubscriptionsService {
     private readonly audit: AuditService,
   ) {}
 
-  plans() {
+  async plans() {
+    const configured = await this.prisma.subscriptionPlanConfig.findMany({
+      where: { isActive: true },
+      orderBy: { monthlyPrice: 'asc' },
+    });
+    if (configured.length > 0) {
+      return configured.map((p) => ({
+        plan: p.code,
+        name: p.name,
+        description: p.description,
+        pricePerMonth: Number(p.monthlyPrice),
+        pricePerYear: Number(p.yearlyPrice),
+        trialDays: p.trialDays,
+        features: p.featuresJson,
+        limits: p.limitsJson,
+      }));
+    }
     return Object.entries(PLAN_PRICES).map(([plan, price]) => ({
       plan,
+      name: plan,
       pricePerMonth: price,
+      pricePerYear: price * 10,
+      trialDays: plan === 'FREE' ? 0 : 14,
       aiMessagesPerDay: { FREE: 20, STARTER: 100, PRO: 300, PREMIUM_AI: 1000, ENTERPRISE: null }[plan] ?? null,
     }));
   }
@@ -58,8 +86,31 @@ export class SubscriptionsService {
   }
 
   async checkout(user: AuthenticatedUser, dto: CheckoutDto) {
-    const price = PLAN_PRICES[dto.plan];
-    if (!price) throw new BadRequestException('Invalid plan');
+    const planCfg = await this.prisma.subscriptionPlanConfig.findUnique({ where: { code: dto.plan } });
+    const isYearly = dto.billingCycle === 'YEARLY';
+    const basePrice = planCfg
+      ? Number(isYearly ? planCfg.yearlyPrice : planCfg.monthlyPrice)
+      : (isYearly ? (PLAN_PRICES[dto.plan] ?? 0) * 10 : (PLAN_PRICES[dto.plan] ?? 0));
+    if (!basePrice || basePrice <= 0) throw new BadRequestException('Invalid plan');
+
+    let discountAmount = 0;
+    let appliedCoupon: string | undefined;
+    if (dto.couponCode?.trim()) {
+      const code = dto.couponCode.trim().toUpperCase();
+      const coupon = await this.prisma.coupon.findUnique({ where: { code } });
+      if (!coupon || !coupon.isActive) throw new BadRequestException('Coupon not found or inactive');
+      if (coupon.expiresAt && coupon.expiresAt < new Date()) throw new BadRequestException('Coupon has expired');
+      if (coupon.usedCount >= coupon.maxUses) throw new BadRequestException('Coupon usage limit reached');
+      if (coupon.applicablePlan && coupon.applicablePlan !== dto.plan) {
+        throw new BadRequestException(`Coupon applies only to ${coupon.applicablePlan} plan`);
+      }
+      const val = Number(coupon.discountValue);
+      discountAmount = coupon.discountType === 'PERCENT' ? Number(((basePrice * val) / 100).toFixed(2)) : val;
+      discountAmount = Math.min(discountAmount, Math.max(0, basePrice - 1));
+      appliedCoupon = coupon.code;
+    }
+
+    const finalPrice = Math.max(1, Number((basePrice - discountAmount).toFixed(2)));
 
     const current = await this.current(user.businessId);
     if (current?.plan === dto.plan && current.status === 'ACTIVE') {
@@ -70,12 +121,14 @@ export class SubscriptionsService {
       throw new ForbiddenException('Razorpay not configured (set RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET)');
     }
 
-    const order = await this.razorpay.createOrder(price, `sub_${user.businessId.slice(-8)}_${Date.now()}`);
+    const order = await this.razorpay.createOrder(finalPrice, `sub_${user.businessId.slice(-8)}_${Date.now()}`);
     const record = await this.prisma.paymentRecord.create({
       data: {
         businessId: user.businessId,
         razorpayOrderId: order.id,
-        amount: price,
+        couponCode: appliedCoupon,
+        discountAmount,
+        amount: finalPrice,
         currency: 'INR',
         status: 'CREATED',
       },
@@ -87,12 +140,16 @@ export class SubscriptionsService {
       action: 'CREATE',
       entityType: 'PaymentRecord',
       entityId: record.id,
-      after: { plan: dto.plan, orderId: order.id, amount: price },
+      after: { plan: dto.plan, orderId: order.id, amount: finalPrice, couponCode: appliedCoupon, discountAmount },
     });
 
     return {
       orderId: order.id,
       amount: order.amount,
+      basePrice,
+      discountAmount,
+      finalPrice,
+      couponCode: appliedCoupon,
       currency: order.currency,
       keyId: this.razorpay.publicKeyId,
       plan: dto.plan,
@@ -109,10 +166,20 @@ export class SubscriptionsService {
     if (!record) throw new NotFoundException('Payment record not found');
 
     const planAmount = Number(record.amount);
-    const plan = (Object.entries(PLAN_PRICES).find(([, p]) => p === planAmount)?.[0] ?? 'STARTER') as string;
+    const grossAmount = planAmount + Number(record.discountAmount ?? 0);
+    const dbPlans = await this.prisma.subscriptionPlanConfig.findMany({ where: { isActive: true } });
+    const matchedCfg = dbPlans.find(
+      (p) => Math.abs(Number(p.monthlyPrice) - grossAmount) < 1 || Math.abs(Number(p.yearlyPrice) - grossAmount) < 1,
+    );
+    const plan = matchedCfg?.code ?? (Object.entries(PLAN_PRICES).find(([, p]) => Math.abs(p - grossAmount) < 1)?.[0] ?? 'STARTER');
+    const isYearly = matchedCfg ? Math.abs(Number(matchedCfg.yearlyPrice) - grossAmount) < 1 : false;
     const now = new Date();
     const endsAt = new Date(now);
-    endsAt.setMonth(endsAt.getMonth() + 1);
+    if (isYearly) {
+      endsAt.setFullYear(endsAt.getFullYear() + 1);
+    } else {
+      endsAt.setMonth(endsAt.getMonth() + 1);
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.paymentRecord.update({
@@ -123,6 +190,13 @@ export class SubscriptionsService {
           razorpaySignature: dto.razorpaySignature,
         },
       });
+
+      if (record.couponCode) {
+        await tx.coupon.updateMany({
+          where: { code: record.couponCode },
+          data: { usedCount: { increment: 1 } },
+        });
+      }
 
       const existing = await tx.subscription.findFirst({
         where: { businessId: user.businessId, status: 'ACTIVE' },
@@ -222,27 +296,30 @@ export class SubscriptionsService {
 }
 
 @Controller('subscriptions')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('OWNER')
+@UseGuards(JwtAuthGuard, BusinessContextGuard, RolesGuard)
 export class SubscriptionsController {
   constructor(private readonly subscriptions: SubscriptionsService) {}
 
   @Get('plans')
+  @Roles('OWNER', 'MANAGER')
   plans() {
     return this.subscriptions.plans();
   }
 
   @Get('current')
+  @Roles('OWNER', 'MANAGER')
   current(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptions.current(user.businessId);
   }
 
   @Post('checkout')
+  @Roles('OWNER')
   checkout(@CurrentUser() user: AuthenticatedUser, @Body() dto: CheckoutDto) {
     return this.subscriptions.checkout(user, dto);
   }
 
   @Post('verify')
+  @Roles('OWNER')
   verify(@CurrentUser() user: AuthenticatedUser, @Body() dto: VerifyDto) {
     return this.subscriptions.verify(user, dto);
   }
