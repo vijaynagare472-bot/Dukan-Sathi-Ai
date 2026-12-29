@@ -19,6 +19,7 @@ import { SyncModule } from './sync/sync.module';
 import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { MediaModule } from './media/media.module';
 import { SupportModule } from './support/support.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { AdminControlModule } from './admin/admin-control.module';
 import { RemoteConfigModule } from './remote-config/remote-config.module';
@@ -45,6 +46,7 @@ import { HealthController } from './health/health.controller';
     WhatsappModule,
     MediaModule,
     SupportModule,
+    NotificationsModule,
     RemoteConfigModule,
     AdminModule,
     AdminControlModule,

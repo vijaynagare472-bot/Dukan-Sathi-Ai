@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -22,29 +23,55 @@ export abstract class FirebaseTokenVerifier {
 
 @Injectable()
 export class FirebaseService extends FirebaseTokenVerifier {
+  private readonly logger = new Logger(FirebaseService.name);
   private readonly app: App | null = null;
   private readonly checkRevoked: boolean = false;
+  private readonly adminCredentialReady: boolean = false;
 
   constructor(config: ConfigService) {
     super();
-    const projectId = (config.get<string>('FIREBASE_PROJECT_ID') ?? '').trim();
-    const clientEmail = (config.get<string>('FIREBASE_CLIENT_EMAIL') ?? '').trim();
-    const privateKey = (config.get<string>('FIREBASE_PRIVATE_KEY') ?? '')
+    const saB64 = (config.get<string>('FIREBASE_SERVICE_ACCOUNT_BASE64') ?? '').trim();
+    const saRawJson = (config.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON') ?? '').trim();
+
+    let projectId = (config.get<string>('FIREBASE_PROJECT_ID') ?? '').trim();
+    let clientEmail = (config.get<string>('FIREBASE_CLIENT_EMAIL') ?? '').trim();
+    let privateKey = (config.get<string>('FIREBASE_PRIVATE_KEY') ?? '')
       .replace(/\\n/g, '\n')
       .trim();
+
+    const jsonCandidate = saB64
+      ? Buffer.from(saB64, 'base64').toString('utf8')
+      : saRawJson;
+
+    if (jsonCandidate) {
+      try {
+        const parsed = JSON.parse(jsonCandidate) as {
+          project_id?: string;
+          client_email?: string;
+          private_key?: string;
+        };
+        if (parsed.project_id) projectId = parsed.project_id.trim();
+        if (parsed.client_email) clientEmail = parsed.client_email.trim();
+        if (parsed.private_key) privateKey = parsed.private_key.replace(/\\n/g, '\n').trim();
+      } catch {
+        this.logger.error('Failed to parse Firebase service account configuration JSON');
+      }
+    }
 
     if (projectId) {
       const existing = getApps().find((a) => a.name === 'dukan-firebase-auth');
       if (existing) {
         this.app = existing;
+        this.adminCredentialReady = Boolean(clientEmail && privateKey);
+        this.checkRevoked = this.adminCredentialReady;
       } else if (clientEmail && privateKey) {
         this.app = initializeApp(
           { credential: cert({ projectId, clientEmail, privateKey }), projectId },
           'dukan-firebase-auth',
         );
         this.checkRevoked = true;
+        this.adminCredentialReady = true;
       } else {
-        // Public JWKS verification against Google's Firebase X.509 certificates for `projectId`
         this.app = initializeApp({ projectId }, 'dukan-firebase-auth');
       }
     }
@@ -52,6 +79,14 @@ export class FirebaseService extends FirebaseTokenVerifier {
 
   get enabled(): boolean {
     return this.app !== null;
+  }
+
+  get hasAdminCredential(): boolean {
+    return this.app !== null && this.adminCredentialReady;
+  }
+
+  getApp(): App | null {
+    return this.app;
   }
 
   async verifyIdToken(idToken: string): Promise<VerifiedFirebaseProfile> {

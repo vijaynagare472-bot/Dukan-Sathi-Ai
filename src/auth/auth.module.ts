@@ -32,6 +32,6 @@ import { getJwtSecret } from '../common/config/jwt-secret';
     { provide: GoogleTokenVerifier, useExisting: GoogleAuthService },
   ],
   controllers: [AuthController],
-  exports: [JwtModule, AuthService],
+  exports: [JwtModule, AuthService, FirebaseService],
 })
 export class AuthModule {}

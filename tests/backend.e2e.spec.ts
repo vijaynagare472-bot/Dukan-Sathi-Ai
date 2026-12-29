@@ -12,6 +12,7 @@ import { PrismaService } from '../src/common/prisma/prisma.service';
 import { GoogleTokenVerifier, VerifiedGoogleProfile } from '../src/auth/google.service';
 import { FirebaseTokenVerifier, VerifiedFirebaseProfile } from '../src/auth/firebase.service';
 import { S3Signer } from '../src/media/media.module';
+import { FcmDispatchPayload, FcmSendItem, FcmSender, PushNotificationsService } from '../src/notifications/notifications.module';
 import { getJwtSecret } from '../src/common/config/jwt-secret';
 
 function loadDotEnvIfNeeded() {
@@ -62,12 +63,50 @@ class MockS3Signer extends S3Signer {
   async deleteObject() {}
 }
 
+class MockFcmSender extends FcmSender {
+  ready = true;
+  attemptsByToken = new Map<string, number>();
+  transientTokens = new Set<string>();
+  permanentFailTokens = new Set<string>();
+  sentPayloads: Array<{ token: string; payload: FcmDispatchPayload }> = [];
+
+  isReady(): boolean {
+    return this.ready;
+  }
+
+  async sendMulticast(tokens: string[], payload: FcmDispatchPayload): Promise<FcmSendItem[]> {
+    return tokens.map((token) => {
+      const n = (this.attemptsByToken.get(token) ?? 0) + 1;
+      this.attemptsByToken.set(token, n);
+      if (this.permanentFailTokens.has(token)) {
+        return {
+          token,
+          success: false,
+          errorCode: 'messaging/registration-token-not-registered',
+          errorMessage: 'Token not registered',
+        };
+      }
+      if (this.transientTokens.has(token) && n === 1) {
+        return {
+          token,
+          success: false,
+          errorCode: 'messaging/server-unavailable',
+          errorMessage: 'Temporary FCM outage',
+        };
+      }
+      this.sentPayloads.push({ token, payload });
+      return { token, success: true, messageId: `fcm-msg-${n}-${token.slice(-6)}` };
+    });
+  }
+}
+
 describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const mockGoogle = new MockGoogleVerifier();
   const mockFirebase = new MockFirebaseVerifier();
   const mockS3 = new MockS3Signer();
+  const mockFcm = new MockFcmSender();
 
   const razorpayWebhookSecret = 'test_rzp_wh_secret_123456';
   const whatsappAppSecret = 'test_wa_app_secret_123456';
@@ -122,6 +161,8 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .useValue(mockFirebase)
       .overrideProvider(S3Signer)
       .useValue(mockS3)
+      .overrideProvider(FcmSender)
+      .useValue(mockFcm)
       .compile();
 
     app = modRef.createNestApplication({ rawBody: true });
@@ -1056,5 +1097,166 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .send({ code: 'SAVE25', plan: 'PRO' })
       .expect(201);
     expect(couponCheck.body.discountValue).toBe(25);
+  });
+
+  it('6. Real FCM Push Engine: Device Register/Refresh/Unregister, Multi-Device, Plan/Lang Filtering, Retry, Invalid Token Cleanup & Scheduler', async () => {
+    const adminLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    const adminTok = adminLogin.body.accessToken as string;
+
+    const ownerBLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_b' })
+      .expect(201);
+    const ownerBTok = ownerBLogin.body.accessToken as string;
+
+    const analystLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'merchant1@dukansathi.in', password: 'StrongPassword#123' })
+      .expect(201);
+    const analystTok = analystLogin.body.accessToken as string;
+
+    // 1. Unauthenticated device register rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .send({ token: 'fcm_token_unauth_1234567890' })
+      .expect(401);
+
+    // 2. Owner A registers two Android devices (Hindi multi-device); one has transient error, one stale permanent failure
+    const devA1Token = 'fcm_tok_ownerA_device1_valid_99887766';
+    const devA2Token = 'fcm_tok_ownerA_device2_stale_11223344';
+    const devBToken = 'fcm_tok_ownerB_english_pro_55667788';
+    mockFcm.transientTokens.add(devA1Token);
+    mockFcm.permanentFailTokens.add(devA2Token);
+
+    const reg1 = await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ token: devA1Token, platform: 'ANDROID', deviceName: 'Redmi Note 13', language: 'hi', appVersion: '8.0.0' })
+      .expect(201);
+    expect(reg1.body.tokenMasked).toBe('...99887766');
+
+    // Refresh updates language without creating duplicate row
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ token: devA1Token, platform: 'ANDROID', deviceName: 'Redmi Note 13', language: 'hi', appVersion: '8.0.1' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ token: devA2Token, platform: 'ANDROID', deviceName: 'Old Samsung', language: 'hi' })
+      .expect(201);
+
+    // Owner B device in English
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ token: devBToken, platform: 'ANDROID', deviceName: 'Pixel B', language: 'en' })
+      .expect(201);
+
+    // Owner A lists masked devices only
+    const myDevs = await request(app.getHttpServer())
+      .get('/api/v1/notifications/devices/mine')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(myDevs.body.length).toBe(2);
+    expect(JSON.stringify(myDevs.body)).not.toContain(devA1Token);
+
+    // Ownership check: Owner B cannot unregister Owner A's token
+    const crossUnreg = await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/unregister')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ token: devA1Token })
+      .expect(201);
+    expect(crossUnreg.body.deactivated).toBe(0);
+
+    // Non-authorized analyst CANNOT send mass push
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${analystTok}`)
+      .send({ title: 'Blocked', body: 'No perm', channel: 'PUSH', publishNow: true })
+      .expect(403);
+
+    // 3. Send Now PUSH targeting Hindi FREE shops -> skips English Owner B, retries transient devA1Token to success, deactivates devA2Token
+    const pushRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Stock Alert Feature',
+        body: 'Check low stock items now',
+        channel: 'PUSH',
+        priority: 'URGENT',
+        language: 'hi',
+        ctaTarget: '/products',
+        targetSegmentJson: { plan: 'FREE' },
+        publishNow: true,
+      })
+      .expect(201);
+
+    expect(pushRes.body.status).toBe('PUBLISHED');
+    expect(pushRes.body.dispatchSummary.eligibleDevices).toBe(2);
+    expect(pushRes.body.dispatchSummary.sentCount).toBe(1);
+    expect(pushRes.body.dispatchSummary.failureCount).toBe(1);
+    expect(pushRes.body.dispatchSummary.deactivatedTokens).toBe(1);
+    expect(mockFcm.attemptsByToken.get(devA1Token)).toBe(2); // Failed attempt 1, succeeded retry 2
+
+    // Verify stale devA2Token was deactivated automatically
+    const devA2Row = await prisma.devicePushToken.findUnique({ where: { token: devA2Token } });
+    expect(devA2Row?.isActive).toBe(false);
+
+    // Per-device delivery logs endpoint masks token
+    const deliveries = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${pushRes.body.id}/deliveries`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(deliveries.body.length).toBe(2);
+    expect(JSON.stringify(deliveries.body)).not.toContain(devA1Token);
+
+    // Retry avoids duplicate sending to already-SENT devA1Token
+    const retryRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/notifications/${pushRes.body.id}/retry`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    expect(retryRes.body.dispatchSummary.skippedDuplicateDevices).toBe(1);
+    expect(mockFcm.attemptsByToken.get(devA1Token)).toBe(2);
+
+    // 4. Verify IN_APP/ANNOUNCEMENT never pulls PUSH notifications into /remote-config/notifications
+    const inAppFeed = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/notifications?lang=hi&plan=FREE')
+      .expect(200);
+    expect(inAppFeed.body.some((n: { id: string }) => n.id === pushRes.body.id)).toBe(false);
+
+    // 5. Scheduled PUSH dispatches atomically via scheduler service when scheduledFor <= now
+    const schedPush = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Scheduled Billing Promo',
+        body: 'Tap to open New Bill',
+        channel: 'PUSH',
+        language: 'en',
+        ctaTarget: '/new-bill',
+        scheduledFor: new Date(Date.now() - 5000).toISOString(),
+        publishNow: false,
+      })
+      .expect(201);
+    expect(schedPush.body.status).toBe('SCHEDULED');
+
+    const pushSvc = app.get(PushNotificationsService);
+    const schedResults = await pushSvc.processScheduledPushes();
+    expect(schedResults.some((r) => r.notificationId === schedPush.body.id && r.sentCount === 1)).toBe(true);
+    expect(mockFcm.sentPayloads.some((p) => p.token === devBToken && p.payload.ctaTarget === '/new-bill')).toBe(true);
+
+    // Unregister own device deactivates cleanly
+    const ownUnreg = await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/unregister')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ token: devBToken })
+      .expect(201);
+    expect(ownUnreg.body.deactivated).toBe(1);
   });
 });

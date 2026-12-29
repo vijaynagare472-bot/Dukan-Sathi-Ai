@@ -21,6 +21,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
 import { DEFAULT_FEATURES, RemoteConfigModule, RemoteConfigService } from '../remote-config/remote-config.module';
+import { AuthModule } from '../auth/auth.module';
+import { FirebaseService } from '../auth/firebase.service';
 import { SuperAdminGuard } from './super-admin.guard';
 
 export class UpdateUserStatusDto {
@@ -231,6 +233,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly remoteConfig: RemoteConfigService,
+    private readonly firebase: FirebaseService,
   ) {}
 
   async overview() {
@@ -734,6 +737,7 @@ export class AdminService {
       timestamp: new Date().toISOString(),
       integrations: {
         googleOAuth: Boolean(this.config.get('GOOGLE_CLIENT_ID')),
+        firebasePush: this.firebase.hasAdminCredential,
         razorpay: Boolean(this.config.get('RAZORPAY_KEY_ID') && this.config.get('RAZORPAY_KEY_SECRET')),
         s3Storage: Boolean(this.config.get('S3_BUCKET')),
         whatsappWebhook: Boolean(this.config.get('WHATSAPP_APP_SECRET') && this.config.get('WHATSAPP_WEBHOOK_VERIFY_TOKEN')),
@@ -991,7 +995,7 @@ export class AdminController {
 }
 
 @Module({
-  imports: [RemoteConfigModule],
+  imports: [RemoteConfigModule, AuthModule],
   controllers: [AdminController],
   providers: [AdminService, SuperAdminGuard],
   exports: [AdminService],

@@ -3,6 +3,12 @@ admin-panel/node_modules/
 admin-panel/dist/
 dist/
 .env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+service-account*.json
+*.pem
+*.key
 *.log
 *.tsbuildinfo
 coverage/

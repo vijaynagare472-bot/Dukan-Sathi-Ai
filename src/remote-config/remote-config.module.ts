@@ -391,7 +391,7 @@ export class RemoteConfigService {
     if (pgRes.count > 0) mutated = true;
 
     const dueNotifs = await this.prisma.adminNotification.findMany({
-      where: { status: 'SCHEDULED', scheduledFor: { lte: now } },
+      where: { status: 'SCHEDULED', scheduledFor: { lte: now }, channel: { in: ['IN_APP', 'ANNOUNCEMENT'] } },
       select: { id: true },
     });
     if (dueNotifs.length > 0) {
@@ -474,6 +474,7 @@ export class RemoteConfigService {
       this.prisma.adminNotification.findMany({
         where: {
           status: 'PUBLISHED',
+          channel: { in: ['IN_APP', 'ANNOUNCEMENT'] },
           OR: [{ language: 'ALL' }, { language: lang }],
         },
         orderBy: { publishedAt: 'desc' },

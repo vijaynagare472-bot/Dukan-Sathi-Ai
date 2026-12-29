@@ -42,6 +42,7 @@ import {
   RemoteConfigService,
 } from '../remote-config/remote-config.module';
 import { MediaModule, S3Signer } from '../media/media.module';
+import { NotificationsModule, PushNotificationsService } from '../notifications/notifications.module';
 import { SuperAdminGuard } from './super-admin.guard';
 
 export const SYSTEM_ADMIN_ROLES = [
@@ -528,6 +529,7 @@ export class AdminControlService {
     private readonly config: ConfigService,
     private readonly remoteConfig: RemoteConfigService,
     private readonly signer: S3Signer,
+    private readonly pushService: PushNotificationsService,
   ) {
     this.bucket = (config.get<string>('S3_BUCKET') ?? '').trim();
   }
@@ -1106,28 +1108,54 @@ export class AdminControlService {
 
   async upsertNotification(actorId: string, dto: UpsertAdminNotificationDto, id?: string) {
     this.remoteConfig.validateDestination(dto.ctaTarget);
-    const status = dto.publishNow ? 'PUBLISHED' : dto.scheduledFor ? 'SCHEDULED' : 'DRAFT';
+    const channel = dto.channel ?? 'IN_APP';
+    const status =
+      channel === 'PUSH' && dto.publishNow
+        ? 'DRAFT'
+        : dto.publishNow
+          ? 'PUBLISHED'
+          : dto.scheduledFor
+            ? 'SCHEDULED'
+            : 'DRAFT';
     const data = {
       title: dto.title.trim(),
       body: dto.body.trim(),
-      channel: dto.channel ?? 'IN_APP',
+      channel,
       priority: dto.priority ?? 'NORMAL',
       language: dto.language ?? 'ALL',
       ctaTarget: dto.ctaTarget || null,
       targetSegmentJson: (dto.targetSegmentJson ?? {}) as never,
       status,
       scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
-      ...(status === 'PUBLISHED' ? { publishedAt: new Date(), sentCount: await this.prisma.user.count({ where: { status: 'ACTIVE' } }) } : {}),
+      ...(channel !== 'PUSH' && status === 'PUBLISHED'
+        ? { publishedAt: new Date(), sentCount: await this.prisma.user.count({ where: { status: 'ACTIVE' } }) }
+        : {}),
     };
     const n = id
       ? await this.prisma.adminNotification.update({ where: { id }, data })
       : await this.prisma.adminNotification.create({ data });
-    await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, { title: n.title, status });
+
+    if (channel === 'PUSH' && dto.publishNow) {
+      const dispatchSummary = await this.pushService.dispatchNotification(n.id, { actorId });
+      const fresh = await this.prisma.adminNotification.findUnique({ where: { id: n.id } });
+      this.remoteConfig.invalidateCache();
+      return { ...(fresh ?? n), dispatchSummary };
+    }
+
+    await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, { title: n.title, channel, status });
     this.remoteConfig.invalidateCache();
     return n;
   }
 
   async publishNotification(actorId: string, id: string) {
+    const existing = await this.prisma.adminNotification.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Notification not found');
+    if (existing.channel === 'PUSH') {
+      const dispatchSummary = await this.pushService.dispatchNotification(id, { actorId });
+      const fresh = await this.prisma.adminNotification.findUnique({ where: { id } });
+      this.remoteConfig.invalidateCache();
+      return { ...(fresh ?? existing), dispatchSummary };
+    }
     const activeUsers = await this.prisma.user.count({ where: { status: 'ACTIVE' } });
     const n = await this.prisma.adminNotification.update({
       where: { id },
@@ -1136,6 +1164,20 @@ export class AdminControlService {
     await this.logAction(actorId, 'PUBLISH_NOTIFICATION', 'AdminNotification', id, null, { sentCount: activeUsers });
     this.remoteConfig.invalidateCache();
     return n;
+  }
+
+  listNotificationDeliveries(id: string) {
+    return this.pushService.listDeliveries(id);
+  }
+
+  async retryFailedPush(actorId: string, id: string) {
+    const dispatchSummary = await this.pushService.dispatchNotification(id, { retryFailedOnly: true, actorId });
+    const fresh = await this.prisma.adminNotification.findUnique({ where: { id } });
+    return { ...(fresh ?? {}), dispatchSummary };
+  }
+
+  devicesSummary() {
+    return this.pushService.devicesSummary();
   }
 
   async deleteNotification(actorId: string, id: string) {
@@ -1609,6 +1651,21 @@ export class AdminControlController {
     return this.svc.deleteNotification(actor.userId, id);
   }
 
+  @Get('notifications/:id/deliveries')
+  notificationDeliveries(@Param('id') id: string) {
+    return this.svc.listNotificationDeliveries(id);
+  }
+
+  @Post('notifications/:id/retry')
+  retryNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.retryFailedPush(actor.userId, id);
+  }
+
+  @Get('notifications/devices/summary')
+  devicesSummary() {
+    return this.svc.devicesSummary();
+  }
+
   // Subscription Plans & RBAC
   @Get('plans')
   plans() {
@@ -1704,7 +1761,7 @@ export class AdminControlController {
 }
 
 @Module({
-  imports: [RemoteConfigModule, MediaModule],
+  imports: [RemoteConfigModule, MediaModule, NotificationsModule],
   controllers: [AdminControlController],
   providers: [AdminControlService, SuperAdminGuard],
   exports: [AdminControlService],

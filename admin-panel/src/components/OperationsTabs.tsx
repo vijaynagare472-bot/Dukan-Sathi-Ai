@@ -616,17 +616,22 @@ export function MonetizationTab(props: OpsSharedProps) {
 // 4. NOTIFICATIONS & MULTI-LANGUAGE CMS
 // ---------------------------------------------------------------------------
 export function NotificationsAndCmsTab(props: OpsSharedProps) {
-  const { token, notifications, cmsArticles, onReload, onToast, onConfirm } = props;
+  const { token, reloadSeq = 0, notifications, cmsArticles, onReload, onToast, onConfirm } = props;
   const [nTitle, setNTitle] = useState('');
   const [nBody, setNBody] = useState('');
   const [nChannel, setNChannel] = useState('IN_APP');
   const [nPriority, setNPriority] = useState('NORMAL');
   const [nLang, setNLang] = useState('ALL');
   const [nPlan, setNPlan] = useState('ALL');
+  const [nUserEmail, setNUserEmail] = useState('');
   const [nCta, setNCta] = useState('');
   const [nSchedule, setNSchedule] = useState('');
   const [nExpires, setNExpires] = useState('');
   const [nSending, setNSending] = useState(false);
+  const [dispatchBanner, setDispatchBanner] = useState<Rec | null>(null);
+  const [deviceStats, setDeviceStats] = useState<Rec | null>(null);
+  const [deliveryModalId, setDeliveryModalId] = useState<string | null>(null);
+  const [deliveryLogs, setDeliveryLogs] = useState<Rec[]>([]);
 
   const [cSlug, setCSlug] = useState('privacy-policy');
   const [cCat, setCCat] = useState('LEGAL');
@@ -634,11 +639,45 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
   const [cTitle, setCTitle] = useState('Privacy Policy');
   const [cBody, setCBody] = useState('# Dukan Saathi Privacy\nYour shop data belongs to you.');
 
+  useEffect(() => {
+    void apiFetch<Rec>('/admin/notifications/devices/summary', {}, token)
+      .then(setDeviceStats)
+      .catch(() => {});
+  }, [token, reloadSeq]);
+
+  const loadDeliveries = async (id: string) => {
+    setDeliveryModalId(id);
+    try {
+      const rows = await apiFetch<Rec[]>(`/admin/notifications/${id}/deliveries`, {}, token);
+      setDeliveryLogs(rows);
+    } catch (err) {
+      onToast((err as Error).message);
+    }
+  };
+
+  const handleDispatchFeedback = (res: Rec, fallbackToast: string) => {
+    const sum = res.dispatchSummary as Rec | undefined;
+    if (sum) {
+      setDispatchBanner(sum);
+      const sent = Number(sum.sentCount ?? 0);
+      const fail = Number(sum.failureCount ?? 0);
+      const elig = Number(sum.eligibleDevices ?? 0);
+      if (sum.status === 'FAILED') {
+        onToast(`Push FAILED: ${String(sum.lastError || 'Check Firebase Admin config')}`);
+      } else {
+        onToast(`FCM Push: ${sent}/${elig} sent, ${fail} failed.`);
+      }
+      return;
+    }
+    onToast(fallbackToast);
+  };
+
   const submitNotification = async (publishNow: boolean) => {
     if (!nTitle.trim() || !nBody.trim() || nSending) return;
     setNSending(true);
+    setDispatchBanner(null);
     try {
-      await apiFetch('/admin/notifications', {
+      const res = await apiFetch<Rec>('/admin/notifications', {
         method: 'POST',
         body: JSON.stringify({
           title: nTitle.trim(),
@@ -649,6 +688,7 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
           ctaTarget: nCta.trim() || undefined,
           targetSegmentJson: {
             plan: nPlan,
+            ...(nUserEmail.trim() ? { userEmail: nUserEmail.trim().toLowerCase() } : {}),
             ...(nExpires ? { expiresAt: new Date(nExpires).toISOString() } : {}),
           },
           scheduledFor: !publishNow && nSchedule ? new Date(nSchedule).toISOString() : undefined,
@@ -657,10 +697,14 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
       }, token);
       setNTitle('');
       setNBody('');
+      setNUserEmail('');
       setNSchedule('');
       setNExpires('');
       await onReload();
-      onToast(publishNow ? 'Notification published live!' : nSchedule ? 'Notification scheduled.' : 'Notification saved as draft.');
+      handleDispatchFeedback(
+        res,
+        publishNow ? 'Notification published!' : nSchedule ? 'Notification scheduled.' : 'Notification saved as draft.',
+      );
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -671,7 +715,34 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
   return (
     <div>
       <div className="panel">
-        <h3 className="section-title">Notification & Announcement Center</h3>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+          <h3 className="section-title" style={{ marginBottom: 0 }}>Notification & Real FCM Push Center</h3>
+          {deviceStats && (
+            <span className="badge info">
+              Active FCM Devices: {String(deviceStats.activeTotal ?? 0)} (Inactive: {String(deviceStats.inactiveTotal ?? 0)})
+            </span>
+          )}
+        </div>
+        {dispatchBanner && (
+          <div
+            className="panel"
+            style={{
+              marginBottom: 12,
+              padding: 12,
+              background: 'var(--surface-2)',
+              borderColor: dispatchBanner.status === 'FAILED' ? 'var(--danger)' : 'var(--ok)',
+            }}
+          >
+            <strong>
+              FCM Dispatch ({String(dispatchBanner.status)}):
+            </strong>{' '}
+            Eligible Devices: {String(dispatchBanner.eligibleDevices ?? 0)} • Sent: {String(dispatchBanner.sentCount ?? 0)} • Failed:{' '}
+            {String(dispatchBanner.failureCount ?? 0)} • Cleared Invalid Tokens: {String(dispatchBanner.deactivatedTokens ?? 0)}
+            {Boolean(dispatchBanner.lastError) && (
+              <div style={{ fontSize: 12, color: '#fca5a5', marginTop: 4 }}>Last error: {String(dispatchBanner.lastError)}</div>
+            )}
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -681,22 +752,25 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
           <div className="form-grid" style={{ marginBottom: 10 }}>
             <label className="field"><span>Title</span><input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} /></label>
             <label className="field"><span>Message Body</span><input required value={nBody} onChange={(e) => setNBody(e.target.value)} /></label>
-            <label className="field"><span>Channel</span><select value={nChannel} onChange={(e) => setNChannel(e.target.value)}><option value="IN_APP">IN_APP</option><option value="ANNOUNCEMENT">ANNOUNCEMENT</option><option value="PUSH">PUSH</option></select></label>
+            <label className="field"><span>Channel</span><select value={nChannel} onChange={(e) => setNChannel(e.target.value)}><option value="IN_APP">IN_APP</option><option value="ANNOUNCEMENT">ANNOUNCEMENT</option><option value="PUSH">PUSH (Real FCM Android)</option></select></label>
             <label className="field"><span>Priority</span><select value={nPriority} onChange={(e) => setNPriority(e.target.value)}><option value="NORMAL">NORMAL</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select></label>
             <label className="field"><span>Language</span><select value={nLang} onChange={(e) => setNLang(e.target.value)}><option value="ALL">ALL</option><option value="en">English (en)</option><option value="hi">Hindi (hi)</option><option value="mr">Marathi (mr)</option></select></label>
             <label className="field"><span>Target Plan</span><select value={nPlan} onChange={(e) => setNPlan(e.target.value)}><option value="ALL">ALL PLANS</option><option value="FREE">FREE</option><option value="STARTER">STARTER</option><option value="PRO">PRO</option><option value="PREMIUM_AI">PREMIUM_AI</option></select></label>
+            <label className="field"><span>Target Specific User Email (Optional)</span><input type="email" placeholder="owner@shop.com" value={nUserEmail} onChange={(e) => setNUserEmail(e.target.value)} /></label>
             <label className="field">
               <span>Tap Destination</span>
               <select value={nCta} onChange={(e) => setNCta(e.target.value)}>
-                <option value="">None (Inbox read)</option>
+                <option value="">Default (/notifications)</option>
+                <option value="/notifications">/notifications (Inbox)</option>
                 <option value="/new-bill">/new-bill (New Bill)</option>
                 <option value="/khata">/khata (Udhar Khata)</option>
                 <option value="/products">/products (Stock)</option>
                 <option value="/reports">/reports (Reports)</option>
-                <option value="/support">/support (Help & Guides)</option>
+                <option value="/subscription">/subscription (Plans)</option>
+                <option value="/support">/support (Help & Tickets)</option>
               </select>
             </label>
-            <label className="field"><span>Schedule (Optional)</span><input type="datetime-local" value={nSchedule} onChange={(e) => setNSchedule(e.target.value)} /></label>
+            <label className="field"><span>Schedule (Local Time)</span><input type="datetime-local" value={nSchedule} onChange={(e) => setNSchedule(e.target.value)} /></label>
             <label className="field"><span>Auto-Expire (Optional)</span><input type="datetime-local" value={nExpires} onChange={(e) => setNExpires(e.target.value)} /></label>
           </div>
           <div className="row" style={{ marginBottom: 14 }}>
@@ -708,30 +782,53 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
         </form>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Title & Target</th><th>Channel / Priority</th><th>Lang</th><th>Status</th><th>Sent / Clicks</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Title & Target</th><th>Channel / Priority</th><th>Lang</th><th>Status</th><th>Sent / Failed / Clicks</th><th>Actions</th></tr></thead>
             <tbody>
               {notifications.length === 0 ? (
                 <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>No notifications sent yet.</td></tr>
               ) : notifications.map((n) => {
                 const seg = (n.targetSegmentJson ?? {}) as Rec;
+                const failCnt = Number(n.failureCount ?? 0);
                 return (
                   <tr key={String(n.id)}>
                     <td>
                       <strong>{String(n.title)}</strong>
                       <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{String(n.body)}</div>
                       {Boolean(seg.plan) && String(seg.plan) !== 'ALL' ? <span className="badge info">Plan: {String(seg.plan)}</span> : null}
+                      {Boolean(seg.userEmail) ? <span className="badge info" style={{ marginLeft: 4 }}>User: {String(seg.userEmail)}</span> : null}
+                      {Boolean(n.lastError) && (
+                        <div style={{ fontSize: 11, color: '#fca5a5', marginTop: 2 }}>{String(n.lastError)}</div>
+                      )}
                     </td>
                     <td>{String(n.channel)} • <span className={`badge ${n.priority === 'URGENT' ? 'off' : n.priority === 'HIGH' ? 'warn' : 'info'}`}>{String(n.priority)}</span></td>
                     <td>{String(n.language ?? 'ALL')}</td>
-                    <td><span className={`badge ${n.status === 'PUBLISHED' ? '' : 'warn'}`}>{String(n.status)}</span></td>
-                    <td>{String(n.sentCount ?? 0)} / {String(n.clickCount ?? 0)}</td>
+                    <td><span className={`badge ${n.status === 'PUBLISHED' ? '' : n.status === 'FAILED' ? 'off' : 'warn'}`}>{String(n.status)}</span></td>
+                    <td>{String(n.sentCount ?? 0)} / {failCnt} / {String(n.clickCount ?? 0)}</td>
                     <td className="row">
                       {n.status !== 'PUBLISHED' && (
                         <button className="btn sm" onClick={async () => {
-                          await apiFetch(`/admin/notifications/${String(n.id)}/publish`, { method: 'POST' }, token);
-                          await onReload();
-                          onToast('Notification published.');
+                          try {
+                            const res = await apiFetch<Rec>(`/admin/notifications/${String(n.id)}/publish`, { method: 'POST' }, token);
+                            await onReload();
+                            handleDispatchFeedback(res, 'Notification published.');
+                          } catch (err) {
+                            onToast((err as Error).message);
+                          }
                         }}>Publish</button>
+                      )}
+                      {n.channel === 'PUSH' && (
+                        <button className="btn ghost sm" onClick={() => void loadDeliveries(String(n.id))}>Deliveries</button>
+                      )}
+                      {n.channel === 'PUSH' && (failCnt > 0 || n.status === 'FAILED') && (
+                        <button className="btn sm" onClick={async () => {
+                          try {
+                            const res = await apiFetch<Rec>(`/admin/notifications/${String(n.id)}/retry`, { method: 'POST' }, token);
+                            await onReload();
+                            handleDispatchFeedback(res, 'Retry executed.');
+                          } catch (err) {
+                            onToast((err as Error).message);
+                          }
+                        }}>Retry</button>
                       )}
                       <button className="btn danger sm" onClick={() => onConfirm('Delete Notification', 'Delete this notification?', async () => {
                         await apiFetch(`/admin/notifications/${String(n.id)}`, { method: 'DELETE' }, token);
@@ -744,6 +841,36 @@ export function NotificationsAndCmsTab(props: OpsSharedProps) {
             </tbody>
           </table>
         </div>
+
+        {deliveryModalId && (
+          <div className="panel" style={{ marginTop: 14, background: 'var(--surface-2)' }}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>Per-Device FCM Delivery Audit ({deliveryModalId.slice(-8)})</strong>
+              <button className="btn ghost sm" onClick={() => setDeliveryModalId(null)}>Close</button>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Device</th><th>Token (Masked)</th><th>Status</th><th>Attempts</th><th>Error / Msg ID</th></tr></thead>
+                <tbody>
+                  {deliveryLogs.length === 0 ? (
+                    <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>No device delivery records logged for this notification.</td></tr>
+                  ) : deliveryLogs.map((dl) => {
+                    const dev = dl.deviceToken as Rec | undefined;
+                    return (
+                      <tr key={String(dl.id)}>
+                        <td>{String(dev?.deviceName || dev?.platform || 'Android')} ({String(dev?.language || 'en')})</td>
+                        <td><code>{String(dl.tokenMasked)}</code></td>
+                        <td><span className={`badge ${dl.status === 'SENT' ? '' : 'off'}`}>{String(dl.status)}</span></td>
+                        <td>{String(dl.attemptCount ?? 1)}</td>
+                        <td style={{ fontSize: 11.5 }}>{String(dl.errorCode || dl.errorMessage || dl.providerMessageId || '-')}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="panel">
