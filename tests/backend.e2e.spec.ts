@@ -12,7 +12,7 @@ import { PrismaService } from '../src/common/prisma/prisma.service';
 import { GoogleTokenVerifier, VerifiedGoogleProfile } from '../src/auth/google.service';
 import { FirebaseTokenVerifier, VerifiedFirebaseProfile } from '../src/auth/firebase.service';
 import { S3Signer } from '../src/media/media.module';
-import { FcmDispatchPayload, FcmSendItem, FcmSender, PushNotificationsService } from '../src/notifications/notifications.module';
+import { FcmDispatchPayload, FcmPersonalMessage, FcmSendItem, FcmSender, PushNotificationsService } from '../src/notifications/notifications.module';
 import { getJwtSecret } from '../src/common/config/jwt-secret';
 
 function loadDotEnvIfNeeded() {
@@ -68,14 +68,15 @@ class MockFcmSender extends FcmSender {
   attemptsByToken = new Map<string, number>();
   transientTokens = new Set<string>();
   permanentFailTokens = new Set<string>();
-  sentPayloads: Array<{ token: string; payload: FcmDispatchPayload }> = [];
+  sentPayloads: Array<{ token: string; payload: FcmPersonalMessage }> = [];
 
   isReady(): boolean {
     return this.ready;
   }
 
-  async sendMulticast(tokens: string[], payload: FcmDispatchPayload): Promise<FcmSendItem[]> {
-    return tokens.map((token) => {
+  override async sendPersonalizedBatch(messages: FcmPersonalMessage[]): Promise<FcmSendItem[]> {
+    return messages.map((msg) => {
+      const token = msg.token;
       const n = (this.attemptsByToken.get(token) ?? 0) + 1;
       this.attemptsByToken.set(token, n);
       if (this.permanentFailTokens.has(token)) {
@@ -94,9 +95,13 @@ class MockFcmSender extends FcmSender {
           errorMessage: 'Temporary FCM outage',
         };
       }
-      this.sentPayloads.push({ token, payload });
+      this.sentPayloads.push({ token, payload: msg });
       return { token, success: true, messageId: `fcm-msg-${n}-${token.slice(-6)}` };
     });
+  }
+
+  async sendMulticast(tokens: string[], payload: FcmDispatchPayload): Promise<FcmSendItem[]> {
+    return this.sendPersonalizedBatch(tokens.map((token) => ({ ...payload, token })));
   }
 }
 
@@ -1193,6 +1198,7 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
         language: 'hi',
         ctaTarget: '/products',
         targetSegmentJson: { plan: 'FREE' },
+        respectQuietHours: false,
         publishNow: true,
       })
       .expect(201);
@@ -1240,6 +1246,7 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
         channel: 'PUSH',
         language: 'en',
         ctaTarget: '/new-bill',
+        respectQuietHours: false,
         scheduledFor: new Date(Date.now() - 5000).toISOString(),
         publishNow: false,
       })
@@ -1258,5 +1265,317 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .send({ token: devBToken })
       .expect(201);
     expect(ownUnreg.body.deactivated).toBe(1);
+  });
+
+  test('7. Enterprise Notification Suite: Segments, Templates, Personalization, Localization, Rich Actions, Quiet Hours, Opt-Out, Approval, Hold Cancel, QoS Rate Limit & Analytics', async () => {
+    mockFcm.ready = true;
+    mockFcm.sentPayloads = [];
+    mockFcm.transientTokens.clear();
+    mockFcm.permanentFailTokens.clear();
+
+    const adminLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    const adminTok = adminLogin.body.accessToken as string;
+
+    const ownerALogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'merchant1@dukansathi.in', password: 'StrongPassword#123' })
+      .expect(201);
+    const ownerATok = ownerALogin.body.accessToken as string;
+
+    const ownerBLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_b' })
+      .expect(201);
+    const ownerBTok = ownerBLogin.body.accessToken as string;
+
+    // Update profile names/cities so personalization tokens have distinct real DB values & clear stale Test #6 device rows
+    const userA = await prisma.user.findUniqueOrThrow({ where: { email: 'merchant1@dukansathi.in' } });
+    const userB = await prisma.user.findUniqueOrThrow({ where: { id: ownerBLogin.body.user.id } });
+    await prisma.devicePushToken.updateMany({ data: { isActive: false } });
+    await prisma.user.update({ where: { id: userA.id }, data: { firstName: 'Ramesh', notifyMarketing: true } });
+    await prisma.user.update({ where: { id: userB.id }, data: { firstName: 'Suresh', notifyMarketing: true } });
+
+    const tokDelhiHi = 'fcm_ent_delhi_hi_user_a_000111222333';
+    const tokMumbaiEn = 'fcm_ent_mumbai_en_user_b_000111222444';
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${ownerATok}`)
+      .send({ token: tokDelhiHi, platform: 'ANDROID', language: 'hi', timezone: 'Asia/Kolkata', city: 'Delhi' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ token: tokMumbaiEn, platform: 'ANDROID', language: 'en', timezone: 'Asia/Kolkata', city: 'Mumbai' })
+      .expect(201);
+
+    // 1. Multi-dimensional Segment creation + Reach estimator
+    const segRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/segments')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        name: 'Delhi Hindi Merchants',
+        rulesJson: { city: 'Delhi', languages: ['hi'] },
+      })
+      .expect(201);
+
+    const previewRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/segments/preview')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ rulesJson: segRes.body.rulesJson, category: 'MARKETING' })
+      .expect(201);
+    expect(previewRes.body.eligibleDevices).toBe(1);
+    expect(previewRes.body.eligibleUsers).toBe(1);
+
+    // 2. Template creation + Save + Personalization + Localization + Rich Image & 2 Action Buttons
+    const tplRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/templates')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        name: 'Festive Promo Template',
+        category: 'MARKETING',
+        titleTemplate: 'Hello {{FirstName}}!',
+        bodyTemplate: 'Offer live for {{City}}',
+        imageUrl: 'https://cdn.example.com/offer.png',
+        actionsJson: [
+          { label: 'New Bill', destination: '/new-bill' },
+          { label: 'Plans', destination: '/subscription' },
+        ],
+        translationsJson: {
+          hi: { title: 'नमस्ते {{FirstName}}!', body: '{{City}} में ऑफर चालू है' },
+        },
+      })
+      .expect(201);
+
+    const campaignRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: tplRes.body.titleTemplate,
+        body: tplRes.body.bodyTemplate,
+        channel: 'PUSH',
+        category: 'MARKETING',
+        priority: 'NORMAL',
+        imageUrl: tplRes.body.imageUrl,
+        actionsJson: tplRes.body.actionsJson,
+        translationsJson: tplRes.body.translationsJson,
+        segmentId: segRes.body.id,
+        templateId: tplRes.body.id,
+        respectQuietHours: false,
+        syncInApp: true,
+        abEnabled: true,
+        abVariantBTitle: 'Variant B {{FirstName}}',
+        abVariantBBody: 'Variant B Body {{City}}',
+        abSplitPercent: 90, // Force A on index 0 cleanly within @Max(90) validation
+        publishNow: true,
+      })
+      .expect(201);
+
+    expect(campaignRes.body.dispatchSummary.sentCount).toBe(1);
+    const delhiDelivery = mockFcm.sentPayloads.find((p) => p.token === tokDelhiHi);
+    expect(delhiDelivery).toBeDefined();
+    expect(delhiDelivery?.payload.title).toBe('नमस्ते Ramesh!');
+    expect(delhiDelivery?.payload.body).toBe('Delhi में ऑफर चालू है');
+    expect(delhiDelivery?.payload.imageUrl).toBe('https://cdn.example.com/offer.png');
+    expect(delhiDelivery?.payload.actions?.length).toBe(2);
+    expect(mockFcm.sentPayloads.some((p) => p.token === tokMumbaiEn)).toBe(false);
+
+    // Unified In-App Sync surfaces syncInApp PUSH notification in remote-config bundle (localized to hi)
+    const bundleAfterSync = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/bundle?lang=hi')
+      .expect(200);
+    const syncedItem = bundleAfterSync.body.notifications.find((n: { id: string }) => n.id === campaignRes.body.id);
+    expect(syncedItem).toBeDefined();
+    expect(syncedItem.title).toBe('नमस्ते {{FirstName}}!');
+
+    // 3. Real Engagement Telemetry (DELIVERED -> OPENED -> CLICKED) + Analytics + CSV Export
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/events')
+      .set('Authorization', `Bearer ${ownerATok}`)
+      .send({ notificationId: campaignRes.body.id, event: 'DELIVERED', deviceToken: tokDelhiHi })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/events')
+      .set('Authorization', `Bearer ${ownerATok}`)
+      .send({ notificationId: campaignRes.body.id, event: 'CLICKED', deviceToken: tokDelhiHi })
+      .expect(201);
+
+    const analyticsRes = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${campaignRes.body.id}/analytics`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(analyticsRes.body.overall.sent).toBe(1);
+    expect(analyticsRes.body.overall.opened).toBe(1);
+    expect(analyticsRes.body.overall.clicked).toBe(1);
+    expect(analyticsRes.body.overall.openRatePct).toBe(100);
+    expect(analyticsRes.body.overall.ctrPct).toBe(100);
+
+    const csvRes = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${campaignRes.body.id}/export.csv`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(csvRes.text).toContain('TokenMasked');
+    expect(csvRes.text).toContain('CLICKED');
+
+    // 4. Test Mode dispatches ONLY to specified test user
+    mockFcm.sentPayloads = [];
+    const testSend = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/test-send')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ title: 'Test Ping {{FirstName}}', body: 'Preview test', targetEmail: userB.email! })
+      .expect(201);
+    expect(testSend.body.testedDevices).toBe(1);
+    expect(testSend.body.sent).toBe(1);
+    expect(mockFcm.sentPayloads.length).toBe(1);
+    expect(mockFcm.sentPayloads[0].token).toBe(tokMumbaiEn);
+    expect(mockFcm.sentPayloads[0].payload.title).toBe('Test Ping Suresh');
+
+    // 5. User Opt-Out Preferences block MARKETING pushes while allowing ALERTS
+    await request(app.getHttpServer())
+      .patch('/api/v1/notifications/preferences')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ notifyMarketing: false, notifyAlerts: true })
+      .expect(200);
+
+    mockFcm.sentPayloads = [];
+    const optedOutCampaign = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Marketing Blast',
+        body: 'Should skip opted out Mumbai user',
+        channel: 'PUSH',
+        category: 'MARKETING',
+        targetSegmentJson: { userEmail: userB.email! },
+        respectQuietHours: false,
+        publishNow: true,
+      })
+      .expect(201);
+    expect(optedOutCampaign.body.dispatchSummary.eligibleDevices).toBe(0);
+    expect(optedOutCampaign.body.dispatchSummary.optedOutExcluded).toBe(1);
+    expect(mockFcm.sentPayloads.length).toBe(0);
+
+    // 6. Quiet Hours blocks immediate send inside active window [0..24? No: specify window covering current IST hour!]
+    const nowLocalHour = Number(
+      new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' }).format(new Date()),
+    ) % 24;
+    const quietRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Quiet Deferred',
+        body: 'Waits for morning',
+        channel: 'PUSH',
+        category: 'ALERTS',
+        respectQuietHours: true,
+        quietStartHour: nowLocalHour,
+        quietEndHour: (nowLocalHour + 2) % 24,
+        targetSegmentJson: { userEmail: userB.email! },
+        publishNow: true,
+      })
+      .expect(201);
+    expect(quietRes.body.dispatchSummary.deferredQuietDevices).toBe(1);
+    expect(quietRes.body.dispatchSummary.sentCount).toBe(0);
+    expect(quietRes.body.status).toBe('SCHEDULED');
+
+    // 7. 30-second Undo Hold + Cancel prevents dispatch
+    const holdRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Accidental Campaign',
+        body: 'Undo me!',
+        channel: 'PUSH',
+        holdSeconds: 30,
+        publishNow: true,
+      })
+      .expect(201);
+    expect(holdRes.body.status).toBe('HOLD');
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/notifications/${holdRes.body.id}/cancel`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    const cancelledRow = await prisma.adminNotification.findUniqueOrThrow({ where: { id: holdRes.body.id } });
+    expect(cancelledRow.status).toBe('CANCELLED');
+
+    // 8. Approval Workflow: Marketing Manager without notifications:approve submitting URGENT enters PENDING_APPROVAL, Super Admin approves
+    const mktRole = await request(app.getHttpServer())
+      .post('/api/v1/admin/rbac/roles')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ code: 'JR_MARKETER', name: 'Junior Marketer', permissions: ['analytics:read', 'notifications:publish'] })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/rbac/assign')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ userId: userA.id, roleId: mktRole.body.id })
+      .expect(201);
+    const jrLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'merchant1@dukansathi.in', password: 'StrongPassword#123' })
+      .expect(201);
+    const jrTok = jrLogin.body.accessToken as string;
+
+    const pendingUrgent = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${jrTok}`)
+      .send({
+        title: 'Urgent Maintenance',
+        body: 'Needs super admin approval',
+        channel: 'PUSH',
+        category: 'ALERTS',
+        priority: 'URGENT',
+        respectQuietHours: false,
+        targetSegmentJson: { userEmail: userB.email! },
+        publishNow: true,
+      })
+      .expect(201);
+    expect(pendingUrgent.body.approvalStatus).toBe('PENDING_APPROVAL');
+    expect(pendingUrgent.body.status).toBe('PENDING_APPROVAL');
+
+    // Junior marketer CANNOT approve their own urgent push
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/notifications/${pendingUrgent.body.id}/approve`)
+      .set('Authorization', `Bearer ${jrTok}`)
+      .expect(403);
+
+    // Super Admin approves & dispatches
+    const approved = await request(app.getHttpServer())
+      .post(`/api/v1/admin/notifications/${pendingUrgent.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    expect(approved.body.approvalStatus).toBe('APPROVED');
+    expect(approved.body.dispatchSummary.sentCount).toBe(1);
+
+    // 9. QoS Rate Limiting enforces maxPerHour cleanly
+    await request(app.getHttpServer())
+      .put('/api/v1/admin/notifications/settings')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ maxPerHour: 1, maxCampaignsPerHour: 100 })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Rate Limit Blocked',
+        body: 'Should hit hourly cap',
+        channel: 'PUSH',
+        category: 'ALERTS',
+        respectQuietHours: false,
+        targetSegmentJson: { userEmail: userB.email! },
+        publishNow: true,
+      })
+      .expect(400);
+
+    // Restore sensible default rate settings
+    await request(app.getHttpServer())
+      .put('/api/v1/admin/notifications/settings')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ maxPerHour: 1000, maxCampaignsPerHour: 10 })
+      .expect(200);
   });
 });

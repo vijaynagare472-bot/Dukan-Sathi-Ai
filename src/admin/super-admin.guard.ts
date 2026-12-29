@@ -14,7 +14,10 @@ export class SuperAdminGuard implements CanActivate {
     if (!dbUser || dbUser.status !== 'ACTIVE') {
       throw new ForbiddenException('Active admin account required');
     }
-    if (dbUser.isSuperAdmin) return true;
+    if (dbUser.isSuperAdmin) {
+      request.adminCanApprovePush = true;
+      return true;
+    }
 
     const assignments = await this.prisma.adminRoleAssignment.findMany({
       where: { userId: user.userId },
@@ -28,15 +31,25 @@ export class SuperAdminGuard implements CanActivate {
       const list = Array.isArray(a.role.permissionsJson) ? (a.role.permissionsJson as string[]) : [];
       for (const p of list) permissions.add(p);
     }
-    if (permissions.has('*')) return true;
+    if (permissions.has('*')) {
+      request.adminCanApprovePush = true;
+      return true;
+    }
+    request.adminCanApprovePush = permissions.has('notifications:approve');
 
     const path = String(request.route?.path ?? request.url ?? '').toLowerCase();
     const method = String(request.method ?? 'GET').toUpperCase();
     const write = method !== 'GET';
 
-    // Map every admin route to exact granular permissions (read vs write vs publish)
+    // Map every admin route to exact granular permissions (read vs write vs publish vs approve)
     let accepted: string[];
-    if (path.includes('analytics') || path.includes('overview')) {
+    if (path.includes('notifications') && (path.includes('/approve') || path.includes('/reject') || (path.includes('/settings') && write))) {
+      accepted = ['notifications:approve', 'rbac:write'];
+    } else if (path.includes('notifications') && write) {
+      accepted = ['notifications:publish'];
+    } else if (path.includes('notifications')) {
+      accepted = ['analytics:read', 'notifications:publish', 'notifications:approve'];
+    } else if (path.includes('analytics') || path.includes('overview')) {
       accepted = ['analytics:read'];
     } else if (path.includes('export')) {
       accepted = ['export:read'];

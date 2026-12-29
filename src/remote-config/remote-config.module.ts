@@ -474,11 +474,14 @@ export class RemoteConfigService {
       this.prisma.adminNotification.findMany({
         where: {
           status: 'PUBLISHED',
-          channel: { in: ['IN_APP', 'ANNOUNCEMENT'] },
-          OR: [{ language: 'ALL' }, { language: lang }],
+          OR: [
+            { channel: { in: ['IN_APP', 'ANNOUNCEMENT'] } },
+            { channel: 'PUSH', syncInApp: true },
+          ],
+          AND: [{ OR: [{ language: 'ALL' }, { language: lang }] }],
         },
         orderBy: { publishedAt: 'desc' },
-        take: 15,
+        take: 20,
       }),
       this.prisma.subscriptionPlanConfig.findMany({ where: { isActive: true }, orderBy: { monthlyPrice: 'asc' } }),
       this.prisma.cmsArticle.findMany({
@@ -515,16 +518,24 @@ export class RemoteConfigService {
         campaign: p.campaign,
       }));
 
-    const filteredNotifications = notifications.filter((n) => {
-      const seg = (n.targetSegmentJson ?? {}) as Record<string, unknown>;
-      const targetPlan = String(seg.plan ?? 'ALL').toUpperCase();
-      const targetRole = String(seg.role ?? 'ALL').toUpperCase();
-      const expiresAt = seg.expiresAt ? new Date(String(seg.expiresAt)) : null;
-      if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt < now) return false;
-      if (targetPlan !== 'ALL' && targetPlan !== plan) return false;
-      if (targetRole !== 'ALL' && targetRole !== role) return false;
-      return true;
-    });
+    const filteredNotifications = notifications
+      .filter((n) => {
+        const seg = (n.targetSegmentJson ?? {}) as Record<string, unknown>;
+        const targetPlan = String(seg.plan ?? 'ALL').toUpperCase();
+        const targetRole = String(seg.role ?? 'ALL').toUpperCase();
+        const expiresAt = seg.expiresAt ? new Date(String(seg.expiresAt)) : null;
+        if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt < now) return false;
+        if (targetPlan !== 'ALL' && targetPlan !== plan) return false;
+        if (targetRole !== 'ALL' && targetRole !== role) return false;
+        return true;
+      })
+      .map((n) => {
+        const trMap = n.translationsJson as Record<string, { title?: string; body?: string } | undefined> | null;
+        const loc = trMap?.[lang];
+        return loc
+          ? { ...n, title: loc.title?.trim() || n.title, body: loc.body?.trim() || n.body }
+          : n;
+      });
 
     const bundle = {
       version: revision?.version ?? 1,

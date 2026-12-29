@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -12,6 +13,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   ServiceUnavailableException,
   UseGuards,
@@ -78,6 +80,7 @@ export const ALL_GRANULAR_PERMISSIONS = [
   'rbac:write',
   'finance:write',
   'notifications:publish',
+  'notifications:approve',
   'cms:write',
   'whatsapp:read',
   'media:write',
@@ -352,12 +355,108 @@ export class UpsertAdminNotificationDto {
   priority?: string;
 
   @IsOptional()
+  @IsEnum(['MARKETING', 'ALERTS', 'UPDATES', 'BILLING'])
+  category?: string;
+
+  @IsOptional()
   @IsString()
   language?: string;
 
   @IsOptional()
   @IsString()
   ctaTarget?: string;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  iconName?: string;
+
+  @IsOptional()
+  @IsArray()
+  actionsJson?: Array<{ label: string; destination: string }>;
+
+  @IsOptional()
+  @IsObject()
+  translationsJson?: Record<string, { title?: string; body?: string }>;
+
+  @IsOptional()
+  @IsString()
+  segmentId?: string;
+
+  @IsOptional()
+  @IsString()
+  templateId?: string;
+
+  @IsOptional()
+  @IsEnum(['ABSOLUTE', 'USER_LOCAL_TIME', 'RECURRING'])
+  scheduleMode?: string;
+
+  @IsOptional()
+  @IsString()
+  localSendTime?: string;
+
+  @IsOptional()
+  @IsEnum(['NONE', 'DAILY', 'WEEKLY_MON', 'WEEKLY_FRI', 'MONTHLY'])
+  recurrenceRule?: string;
+
+  @IsOptional()
+  @IsEnum(['SERVER', 'USER_LOCAL'])
+  timezoneStrategy?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  respectQuietHours?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietStartHour?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietEndHour?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  abEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  abVariantBTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  abVariantBBody?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(90)
+  abSplitPercent?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  syncInApp?: boolean;
+
+  @IsOptional()
+  @IsString()
+  triggeredByEvent?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  holdSeconds?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  submitForApproval?: boolean;
 
   @IsOptional()
   @IsObject()
@@ -370,6 +469,136 @@ export class UpsertAdminNotificationDto {
   @IsOptional()
   @IsBoolean()
   publishNow?: boolean;
+}
+
+export class UpsertNotificationSegmentDto {
+  @IsString()
+  @MinLength(2)
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsObject()
+  rulesJson: Record<string, unknown>;
+}
+
+export class PreviewSegmentDto {
+  @IsObject()
+  rulesJson: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+}
+
+export class UpsertNotificationTemplateDto {
+  @IsString()
+  @MinLength(2)
+  name: string;
+
+  @IsOptional()
+  @IsEnum(['MARKETING', 'ALERTS', 'UPDATES', 'BILLING'])
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsString()
+  titleTemplate: string;
+
+  @IsString()
+  bodyTemplate: string;
+
+  @IsOptional()
+  @IsString()
+  ctaTarget?: string;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  actionsJson?: Array<{ label: string; destination: string }>;
+
+  @IsOptional()
+  @IsObject()
+  translationsJson?: Record<string, { title?: string; body?: string }>;
+}
+
+export class TestPushDto {
+  @IsString()
+  title: string;
+
+  @IsString()
+  body: string;
+
+  @IsOptional()
+  @IsString()
+  priority?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsOptional()
+  @IsString()
+  ctaTarget?: string;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  actionsJson?: Array<{ label: string; destination: string }>;
+
+  @IsOptional()
+  @IsString()
+  targetEmail?: string;
+}
+
+export class UpdateRateSettingsDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxPerHour?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxCampaignsPerHour?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietStartHour?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  quietEndHour?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  requireApprovalForUrgent?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(300)
+  undoHoldSeconds?: number;
+}
+
+export class RejectNotificationDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 export class UpsertSubscriptionPlanDto {
@@ -1106,51 +1335,137 @@ export class AdminControlService {
     return this.prisma.adminNotification.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
   }
 
-  async upsertNotification(actorId: string, dto: UpsertAdminNotificationDto, id?: string) {
+  private validateActions(actions?: Array<{ label: string; destination: string }>) {
+    if (!actions) return;
+    if (actions.length > 2) {
+      throw new BadRequestException('At most 2 action buttons are supported per notification.');
+    }
+    for (const a of actions) {
+      if (!a.label?.trim()) throw new BadRequestException('Action button label cannot be empty.');
+      this.remoteConfig.validateDestination(a.destination);
+    }
+  }
+
+  async upsertNotification(actorId: string, dto: UpsertAdminNotificationDto, id?: string, canApprove = true) {
     this.remoteConfig.validateDestination(dto.ctaTarget);
+    this.validateActions(dto.actionsJson);
+    if (dto.imageUrl && dto.imageUrl.trim() && !dto.imageUrl.trim().startsWith('https://')) {
+      throw new BadRequestException('Notification imageUrl must use HTTPS');
+    }
+
+    const rateSettings = await this.pushService.getRateSettings();
     const channel = dto.channel ?? 'IN_APP';
-    const status =
-      channel === 'PUSH' && dto.publishNow
-        ? 'DRAFT'
-        : dto.publishNow
-          ? 'PUBLISHED'
-          : dto.scheduledFor
-            ? 'SCHEDULED'
-            : 'DRAFT';
+    const priority = dto.priority ?? 'NORMAL';
+    const category = dto.category ?? 'MARKETING';
+
+    let segmentRules: Record<string, unknown> = { ...(dto.targetSegmentJson ?? {}) };
+    if (dto.segmentId) {
+      const seg = await this.prisma.notificationSegment.findUnique({ where: { id: dto.segmentId } });
+      if (!seg) throw new NotFoundException('Selected segment not found');
+      segmentRules = { ...(seg.rulesJson as Record<string, unknown>), ...segmentRules };
+    }
+
+    const needsApproval =
+      channel === 'PUSH' &&
+      (dto.submitForApproval === true || (!canApprove && priority === 'URGENT' && rateSettings.requireApprovalForUrgent));
+
+    const holdSec = dto.holdSeconds ?? 0;
+    const isHoldDispatch = channel === 'PUSH' && dto.publishNow && !needsApproval && holdSec > 0;
+    const isImmediatePush = channel === 'PUSH' && dto.publishNow && !needsApproval && holdSec <= 0;
+
+    let status: string;
+    if (needsApproval && (dto.publishNow || dto.submitForApproval)) {
+      status = 'PENDING_APPROVAL';
+    } else if (isHoldDispatch) {
+      status = 'HOLD';
+    } else if (isImmediatePush) {
+      status = 'DRAFT';
+    } else if (channel !== 'PUSH' && dto.publishNow) {
+      status = 'PUBLISHED';
+    } else if (dto.scheduledFor || (dto.scheduleMode === 'USER_LOCAL_TIME' && dto.localSendTime)) {
+      status = 'SCHEDULED';
+    } else {
+      status = 'DRAFT';
+    }
+
     const data = {
       title: dto.title.trim(),
       body: dto.body.trim(),
       channel,
-      priority: dto.priority ?? 'NORMAL',
+      priority,
+      category,
       language: dto.language ?? 'ALL',
       ctaTarget: dto.ctaTarget || null,
-      targetSegmentJson: (dto.targetSegmentJson ?? {}) as never,
+      imageUrl: dto.imageUrl?.trim() || null,
+      iconName: dto.iconName?.trim() || null,
+      actionsJson: (dto.actionsJson ?? null) as never,
+      translationsJson: (dto.translationsJson ?? null) as never,
+      segmentId: dto.segmentId || null,
+      templateId: dto.templateId || null,
+      targetSegmentJson: segmentRules as never,
+      scheduleMode: dto.scheduleMode ?? 'ABSOLUTE',
+      localSendTime: dto.localSendTime || null,
+      recurrenceRule: dto.recurrenceRule ?? 'NONE',
+      timezoneStrategy: dto.timezoneStrategy ?? (dto.scheduleMode === 'USER_LOCAL_TIME' ? 'USER_LOCAL' : 'SERVER'),
+      respectQuietHours: dto.respectQuietHours ?? true,
+      quietStartHour: dto.quietStartHour ?? rateSettings.quietStartHour,
+      quietEndHour: dto.quietEndHour ?? rateSettings.quietEndHour,
+      abEnabled: dto.abEnabled ?? false,
+      abVariantBTitle: dto.abVariantBTitle?.trim() || null,
+      abVariantBBody: dto.abVariantBBody?.trim() || null,
+      abSplitPercent: dto.abSplitPercent ?? 50,
+      syncInApp: dto.syncInApp ?? false,
+      triggeredByEvent: dto.triggeredByEvent ?? 'NONE',
+      approvalStatus: needsApproval ? 'PENDING_APPROVAL' : 'APPROVED',
+      approvedByUserId: needsApproval ? null : actorId,
+      approvedAt: needsApproval ? null : new Date(),
+      holdUntil: isHoldDispatch ? new Date(Date.now() + holdSec * 1000) : null,
       status,
-      scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+      scheduledFor: dto.scheduledFor
+        ? new Date(dto.scheduledFor)
+        : dto.scheduleMode === 'USER_LOCAL_TIME' && !dto.publishNow
+          ? new Date()
+          : null,
+      createdByUserId: actorId,
       ...(channel !== 'PUSH' && status === 'PUBLISHED'
         ? { publishedAt: new Date(), sentCount: await this.prisma.user.count({ where: { status: 'ACTIVE' } }) }
         : {}),
     };
+
     const n = id
       ? await this.prisma.adminNotification.update({ where: { id }, data })
       : await this.prisma.adminNotification.create({ data });
 
-    if (channel === 'PUSH' && dto.publishNow) {
+    if (isImmediatePush) {
       const dispatchSummary = await this.pushService.dispatchNotification(n.id, { actorId });
       const fresh = await this.prisma.adminNotification.findUnique({ where: { id: n.id } });
       this.remoteConfig.invalidateCache();
       return { ...(fresh ?? n), dispatchSummary };
     }
 
-    await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, { title: n.title, channel, status });
+    await this.logAction(actorId, 'UPSERT_NOTIFICATION', 'AdminNotification', n.id, null, {
+      title: n.title,
+      channel,
+      category,
+      status,
+      approvalStatus: n.approvalStatus,
+    });
     this.remoteConfig.invalidateCache();
     return n;
   }
 
-  async publishNotification(actorId: string, id: string) {
+  async publishNotification(actorId: string, id: string, canApprove = true) {
     const existing = await this.prisma.adminNotification.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Notification not found');
+    const rateSettings = await this.pushService.getRateSettings();
     if (existing.channel === 'PUSH') {
+      if (existing.approvalStatus === 'PENDING_APPROVAL' || (!canApprove && existing.priority === 'URGENT' && rateSettings.requireApprovalForUrgent)) {
+        await this.prisma.adminNotification.update({
+          where: { id },
+          data: { approvalStatus: 'PENDING_APPROVAL', status: 'PENDING_APPROVAL' },
+        });
+        throw new ForbiddenException('URGENT push requires Super Admin approval before dispatch.');
+      }
       const dispatchSummary = await this.pushService.dispatchNotification(id, { actorId });
       const fresh = await this.prisma.adminNotification.findUnique({ where: { id } });
       this.remoteConfig.invalidateCache();
@@ -1164,6 +1479,163 @@ export class AdminControlService {
     await this.logAction(actorId, 'PUBLISH_NOTIFICATION', 'AdminNotification', id, null, { sentCount: activeUsers });
     this.remoteConfig.invalidateCache();
     return n;
+  }
+
+  async approveNotification(actorId: string, id: string, dispatchNow = true) {
+    const existing = await this.prisma.adminNotification.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Notification not found');
+    await this.prisma.adminNotification.update({
+      where: { id },
+      data: {
+        approvalStatus: 'APPROVED',
+        approvedByUserId: actorId,
+        approvedAt: new Date(),
+        rejectionReason: null,
+        status: existing.channel === 'PUSH' ? 'DRAFT' : existing.status,
+      },
+    });
+    await this.logAction(actorId, 'APPROVE_NOTIFICATION', 'AdminNotification', id, null, { dispatchNow });
+    if (dispatchNow && existing.channel === 'PUSH') {
+      const dispatchSummary = await this.pushService.dispatchNotification(id, { actorId });
+      const fresh = await this.prisma.adminNotification.findUnique({ where: { id } });
+      return { ...(fresh ?? existing), dispatchSummary };
+    }
+    return this.prisma.adminNotification.findUnique({ where: { id } });
+  }
+
+  async rejectNotification(actorId: string, id: string, reason = '') {
+    const existing = await this.prisma.adminNotification.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Notification not found');
+    const updated = await this.prisma.adminNotification.update({
+      where: { id },
+      data: {
+        approvalStatus: 'REJECTED',
+        status: 'REJECTED',
+        rejectionReason: reason.trim(),
+        approvedByUserId: actorId,
+        approvedAt: new Date(),
+      },
+    });
+    await this.logAction(actorId, 'REJECT_NOTIFICATION', 'AdminNotification', id, null, { reason });
+    return updated;
+  }
+
+  async cancelNotificationHold(actorId: string, id: string) {
+    const res = await this.prisma.adminNotification.updateMany({
+      where: { id, status: { in: ['HOLD', 'SCHEDULED', 'PENDING_APPROVAL'] } },
+      data: { status: 'CANCELLED', holdUntil: null },
+    });
+    if (res.count === 0) throw new BadRequestException('Campaign already dispatched or not cancellable.');
+    await this.logAction(actorId, 'CANCEL_NOTIFICATION', 'AdminNotification', id);
+    return { cancelled: true, id };
+  }
+
+  listSegments() {
+    return this.prisma.notificationSegment.findMany({ orderBy: { updatedAt: 'desc' } });
+  }
+
+  async upsertSegment(actorId: string, dto: UpsertNotificationSegmentDto, id?: string) {
+    const seg = id
+      ? await this.prisma.notificationSegment.update({
+          where: { id },
+          data: { name: dto.name.trim(), description: (dto.description ?? '').trim(), rulesJson: dto.rulesJson as never },
+        })
+      : await this.prisma.notificationSegment.create({
+          data: {
+            name: dto.name.trim(),
+            description: (dto.description ?? '').trim(),
+            rulesJson: dto.rulesJson as never,
+            createdByUserId: actorId,
+          },
+        });
+    await this.logAction(actorId, 'UPSERT_SEGMENT', 'NotificationSegment', seg.id, null, { name: seg.name });
+    return seg;
+  }
+
+  async deleteSegment(actorId: string, id: string) {
+    await this.prisma.notificationSegment.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_SEGMENT', 'NotificationSegment', id);
+    return { deleted: true };
+  }
+
+  async previewSegmentReach(dto: PreviewSegmentDto) {
+    const res = await this.pushService.resolveSegmentDevices(dto.rulesJson as never, dto.category ?? 'MARKETING');
+    return {
+      eligibleUsers: res.eligibleUsers,
+      eligibleDevices: res.eligibleDevices,
+      optedOutExcluded: res.optedOutExcluded,
+      byLanguage: res.byLanguage,
+      byPlatform: res.byPlatform,
+      byCity: res.byCity,
+    };
+  }
+
+  listTemplates() {
+    return this.prisma.notificationTemplate.findMany({ orderBy: { updatedAt: 'desc' } });
+  }
+
+  async upsertTemplate(actorId: string, dto: UpsertNotificationTemplateDto, id?: string) {
+    this.remoteConfig.validateDestination(dto.ctaTarget);
+    this.validateActions(dto.actionsJson);
+    const tpl = id
+      ? await this.prisma.notificationTemplate.update({
+          where: { id },
+          data: {
+            name: dto.name.trim(),
+            category: dto.category ?? 'MARKETING',
+            language: dto.language ?? 'ALL',
+            titleTemplate: dto.titleTemplate.trim(),
+            bodyTemplate: dto.bodyTemplate.trim(),
+            ctaTarget: dto.ctaTarget || null,
+            imageUrl: dto.imageUrl?.trim() || null,
+            actionsJson: (dto.actionsJson ?? null) as never,
+            translationsJson: (dto.translationsJson ?? null) as never,
+          },
+        })
+      : await this.prisma.notificationTemplate.create({
+          data: {
+            name: dto.name.trim(),
+            category: dto.category ?? 'MARKETING',
+            language: dto.language ?? 'ALL',
+            titleTemplate: dto.titleTemplate.trim(),
+            bodyTemplate: dto.bodyTemplate.trim(),
+            ctaTarget: dto.ctaTarget || null,
+            imageUrl: dto.imageUrl?.trim() || null,
+            actionsJson: (dto.actionsJson ?? null) as never,
+            translationsJson: (dto.translationsJson ?? null) as never,
+            createdByUserId: actorId,
+          },
+        });
+    await this.logAction(actorId, 'UPSERT_TEMPLATE', 'NotificationTemplate', tpl.id, null, { name: tpl.name });
+    return tpl;
+  }
+
+  async deleteTemplate(actorId: string, id: string) {
+    await this.prisma.notificationTemplate.delete({ where: { id } });
+    await this.logAction(actorId, 'DELETE_TEMPLATE', 'NotificationTemplate', id);
+    return { deleted: true };
+  }
+
+  getPushRateSettings() {
+    return this.pushService.getRateSettings();
+  }
+
+  updatePushRateSettings(actorId: string, dto: UpdateRateSettingsDto) {
+    return this.pushService.updateRateSettings(actorId, dto);
+  }
+
+  sendTestPush(actorId: string, dto: TestPushDto) {
+    this.remoteConfig.validateDestination(dto.ctaTarget);
+    this.validateActions(dto.actionsJson);
+    return this.pushService.sendTestPush(actorId, dto);
+  }
+
+  notificationAnalytics(id: string) {
+    return this.pushService.notificationAnalytics(id);
+  }
+
+  exportNotificationDeliveriesCsv(id: string) {
+    return this.pushService.exportDeliveriesCsv(id);
   }
 
   listNotificationDeliveries(id: string) {
@@ -1625,25 +2097,113 @@ export class AdminControlController {
     return this.svc.deleteCms(actor.userId, id);
   }
 
-  // Notifications
+  // Notifications, Segments, Templates, Safeguards & Analytics
   @Get('notifications')
   notifications() {
     return this.svc.listNotifications();
   }
 
+  @Get('notifications/devices/summary')
+  devicesSummary() {
+    return this.svc.devicesSummary();
+  }
+
+  @Get('notifications/segments')
+  segments() {
+    return this.svc.listSegments();
+  }
+
+  @Post('notifications/segments')
+  createSegment(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertNotificationSegmentDto) {
+    return this.svc.upsertSegment(actor.userId, dto);
+  }
+
+  @Put('notifications/segments/:id')
+  updateSegment(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertNotificationSegmentDto) {
+    return this.svc.upsertSegment(actor.userId, dto, id);
+  }
+
+  @Delete('notifications/segments/:id')
+  deleteSegment(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteSegment(actor.userId, id);
+  }
+
+  @Post('notifications/segments/preview')
+  previewSegment(@Body() dto: PreviewSegmentDto) {
+    return this.svc.previewSegmentReach(dto);
+  }
+
+  @Get('notifications/templates')
+  templates() {
+    return this.svc.listTemplates();
+  }
+
+  @Post('notifications/templates')
+  createTemplate(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertNotificationTemplateDto) {
+    return this.svc.upsertTemplate(actor.userId, dto);
+  }
+
+  @Delete('notifications/templates/:id')
+  deleteTemplate(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteTemplate(actor.userId, id);
+  }
+
+  @Get('notifications/settings')
+  pushSettings() {
+    return this.svc.getPushRateSettings();
+  }
+
+  @Put('notifications/settings')
+  updatePushSettings(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpdateRateSettingsDto) {
+    return this.svc.updatePushRateSettings(actor.userId, dto);
+  }
+
+  @Post('notifications/test-send')
+  testSendPush(@CurrentUser() actor: AuthenticatedUser, @Body() dto: TestPushDto) {
+    return this.svc.sendTestPush(actor.userId, dto);
+  }
+
   @Post('notifications')
-  createNotification(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertAdminNotificationDto) {
-    return this.svc.upsertNotification(actor.userId, dto);
+  createNotification(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: { adminCanApprovePush?: boolean },
+    @Body() dto: UpsertAdminNotificationDto,
+  ) {
+    return this.svc.upsertNotification(actor.userId, dto, undefined, req.adminCanApprovePush !== false);
   }
 
   @Put('notifications/:id')
-  updateNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertAdminNotificationDto) {
-    return this.svc.upsertNotification(actor.userId, dto, id);
+  updateNotification(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: { adminCanApprovePush?: boolean },
+    @Param('id') id: string,
+    @Body() dto: UpsertAdminNotificationDto,
+  ) {
+    return this.svc.upsertNotification(actor.userId, dto, id, req.adminCanApprovePush !== false);
   }
 
   @Post('notifications/:id/publish')
-  publishNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
-    return this.svc.publishNotification(actor.userId, id);
+  publishNotification(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: { adminCanApprovePush?: boolean },
+    @Param('id') id: string,
+  ) {
+    return this.svc.publishNotification(actor.userId, id, req.adminCanApprovePush !== false);
+  }
+
+  @Post('notifications/:id/approve')
+  approveNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Query('dispatch') dispatch?: string) {
+    return this.svc.approveNotification(actor.userId, id, dispatch !== 'false');
+  }
+
+  @Post('notifications/:id/reject')
+  rejectNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: RejectNotificationDto) {
+    return this.svc.rejectNotification(actor.userId, id, dto?.reason ?? '');
+  }
+
+  @Post('notifications/:id/cancel')
+  cancelNotificationHold(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.cancelNotificationHold(actor.userId, id);
   }
 
   @Delete('notifications/:id')
@@ -1656,14 +2216,25 @@ export class AdminControlController {
     return this.svc.listNotificationDeliveries(id);
   }
 
+  @Get('notifications/:id/analytics')
+  notificationAnalytics(@Param('id') id: string) {
+    return this.svc.notificationAnalytics(id);
+  }
+
+  @Get('notifications/:id/export.csv')
+  async exportNotificationCsv(
+    @Param('id') id: string,
+    @Res() res: { setHeader: (k: string, v: string) => void; send: (b: string) => void },
+  ) {
+    const csv = await this.svc.exportNotificationDeliveriesCsv(id);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="notification_${id}_deliveries.csv"`);
+    res.send(csv);
+  }
+
   @Post('notifications/:id/retry')
   retryNotification(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.svc.retryFailedPush(actor.userId, id);
-  }
-
-  @Get('notifications/devices/summary')
-  devicesSummary() {
-    return this.svc.devicesSummary();
   }
 
   // Subscription Plans & RBAC

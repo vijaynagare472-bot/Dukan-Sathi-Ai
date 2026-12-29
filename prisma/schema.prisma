@@ -31,10 +31,16 @@ model User {
   firstName     String?
   middleName    String?
   lastName      String?
-  avatarUrl     String?
-  isSuperAdmin  Boolean    @default(false)
-  status        UserStatus @default(ACTIVE)
-  createdAt     DateTime   @default(now())
+  avatarUrl       String?
+  isSuperAdmin    Boolean    @default(false)
+  status          UserStatus @default(ACTIVE)
+  timezone        String     @default("Asia/Kolkata")
+  lastActiveAt    DateTime   @default(now())
+  notifyMarketing Boolean    @default(true)
+  notifyAlerts    Boolean    @default(true)
+  notifyUpdates   Boolean    @default(true)
+  notifyBilling   Boolean    @default(true)
+  createdAt       DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
   memberships     BusinessMember[]
@@ -1180,28 +1186,59 @@ model CmsArticle {
 }
 
 model AdminNotification {
-  id                String    @id @default(cuid())
-  title             String
-  body              String
-  channel           String    @default("IN_APP") // IN_APP | PUSH | ANNOUNCEMENT
-  priority          String    @default("NORMAL") // NORMAL | HIGH | URGENT
-  language          String    @default("ALL") // ALL | en | hi | mr
-  ctaTarget         String?
-  targetSegmentJson Json?
-  status            String    @default("DRAFT") // DRAFT | SCHEDULED | PUBLISHED | FAILED
-  scheduledFor      DateTime?
-  publishedAt       DateTime?
-  sentCount         Int       @default(0)
-  clickCount        Int       @default(0)
-  failureCount      Int       @default(0)
-  lastError         String    @default("")
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                     String    @id @default(cuid())
+  title                  String
+  body                   String
+  channel                String    @default("IN_APP") // IN_APP | PUSH | ANNOUNCEMENT
+  priority               String    @default("NORMAL") // NORMAL | HIGH | URGENT
+  category               String    @default("MARKETING") // MARKETING | ALERTS | UPDATES | BILLING
+  language               String    @default("ALL") // ALL | en | hi | mr
+  ctaTarget              String?
+  imageUrl               String?
+  iconName               String?
+  actionsJson            Json?
+  translationsJson       Json?
+  targetSegmentJson      Json?
+  segmentId              String?
+  templateId             String?
+  scheduleMode           String    @default("ABSOLUTE") // ABSOLUTE | USER_LOCAL_TIME | RECURRING
+  localSendTime          String?
+  recurrenceRule         String?   // NONE | DAILY | WEEKLY_MON | WEEKLY_FRI
+  timezoneStrategy       String    @default("SERVER") // SERVER | USER_LOCAL
+  respectQuietHours      Boolean   @default(true)
+  quietStartHour         Int       @default(22)
+  quietEndHour           Int       @default(7)
+  abEnabled              Boolean   @default(false)
+  abVariantBTitle        String?
+  abVariantBBody         String?
+  abSplitPercent         Int       @default(50)
+  syncInApp              Boolean   @default(false)
+  triggeredByEvent       String?   // NONE | INACTIVE_7D | SIGNUP_INCOMPLETE_7D
+  status                 String    @default("DRAFT") // DRAFT | HOLD | PENDING_APPROVAL | SCHEDULED | SENDING | PUBLISHED | FAILED | CANCELLED | ARCHIVED | REJECTED
+  approvalStatus         String    @default("APPROVED") // APPROVED | PENDING_APPROVAL | REJECTED
+  approvedByUserId       String?
+  approvedAt             DateTime?
+  rejectionReason        String?
+  holdUntil              DateTime?
+  scheduledFor           DateTime?
+  publishedAt            DateTime?
+  sentCount              Int       @default(0)
+  deliveredCount         Int       @default(0)
+  openCount              Int       @default(0)
+  clickCount             Int       @default(0)
+  conversionCount        Int       @default(0)
+  failureCount           Int       @default(0)
+  retryAttempts          Int       @default(0)
+  lastError              String    @default("")
+  createdByUserId        String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   deliveries        NotificationDeliveryLog[]
 
   @@index([status, createdAt])
   @@index([status, language, publishedAt])
+  @@index([approvalStatus, status])
   @@map("admin_notifications")
 }
 
@@ -1216,6 +1253,8 @@ model DevicePushToken {
   deviceName  String   @default("")
   appVersion  String   @default("")
   language    String   @default("en")
+  timezone    String   @default("Asia/Kolkata")
+  city        String   @default("")
   isActive    Boolean  @default(true)
   lastSeenAt  DateTime @default(now())
   lastError   String   @default("")
@@ -1228,29 +1267,85 @@ model DevicePushToken {
   @@index([userId, isActive])
   @@index([businessId, isActive])
   @@index([isActive, language])
+  @@index([isActive, city])
   @@map("device_push_tokens")
 }
 
 model NotificationDeliveryLog {
-  id                String   @id @default(cuid())
-  notificationId    String
-  userId            String
-  deviceTokenId     String
-  tokenMasked       String
-  status            String   // SENT | FAILED | INVALID_TOKEN
-  providerMessageId String   @default("")
-  errorCode         String   @default("")
-  errorMessage      String   @default("")
-  attemptCount      Int      @default(1)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id                  String    @id @default(cuid())
+  notificationId      String
+  userId              String
+  deviceTokenId       String
+  tokenMasked         String
+  status              String    // SCHEDULED | SENT | DELIVERED | OPENED | CLICKED | FAILED | INVALID_TOKEN
+  abVariant           String    @default("A") // A | B
+  channelUsed         String    @default("PUSH") // PUSH | IN_APP
+  deviceTimezone      String    @default("")
+  renderedTitle       String    @default("")
+  renderedBody        String    @default("")
+  providerMessageId   String    @default("")
+  errorCode           String    @default("")
+  errorMessage        String    @default("")
+  attemptCount        Int       @default(1)
+  scheduledDeliveryAt DateTime?
+  deliveredAt         DateTime?
+  openedAt            DateTime?
+  clickedAt           DateTime?
+  convertedAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   notification AdminNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
   deviceToken  DevicePushToken   @relation(fields: [deviceTokenId], references: [id], onDelete: Cascade)
 
   @@unique([notificationId, deviceTokenId])
   @@index([notificationId, status])
+  @@index([status, scheduledDeliveryAt])
   @@map("notification_delivery_logs")
+}
+
+model NotificationSegment {
+  id              String   @id @default(cuid())
+  name            String
+  description     String   @default("")
+  rulesJson       Json
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("notification_segments")
+}
+
+model NotificationTemplate {
+  id               String   @id @default(cuid())
+  name             String
+  category         String   @default("MARKETING") // MARKETING | ALERTS | UPDATES | BILLING
+  language         String   @default("ALL")
+  titleTemplate    String
+  bodyTemplate     String
+  ctaTarget        String?
+  imageUrl         String?
+  actionsJson      Json?
+  translationsJson Json?
+  createdByUserId  String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("notification_templates")
+}
+
+model NotificationRateSettings {
+  id                       String   @id @default("default")
+  maxPerHour               Int      @default(1000)
+  maxCampaignsPerHour      Int      @default(10)
+  quietStartHour           Int      @default(22)
+  quietEndHour             Int      @default(7)
+  requireApprovalForUrgent Boolean  @default(true)
+  undoHoldSeconds          Int      @default(30)
+  updatedByUserId          String?
+  updatedAt                DateTime @updatedAt
+
+  @@map("notification_rate_settings")
 }
 
 model MediaAsset {
