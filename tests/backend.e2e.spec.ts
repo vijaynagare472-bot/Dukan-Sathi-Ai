@@ -54,13 +54,23 @@ class MockFirebaseVerifier extends FirebaseTokenVerifier {
 }
 
 class MockS3Signer extends S3Signer {
+  objects = new Map<string, Buffer>();
+
   async getUploadUrl(bucket: string, key: string, contentType: string) {
     return `https://${bucket}.s3.ap-south-1.amazonaws.com/${key}?upload=1&ct=${encodeURIComponent(contentType)}`;
   }
   async getDownloadUrl(bucket: string, key: string) {
     return `https://${bucket}.s3.ap-south-1.amazonaws.com/${key}?download=1`;
   }
-  async deleteObject() {}
+  async deleteObject(bucket: string, key: string) {
+    this.objects.delete(`${bucket}/${key}`);
+  }
+  async putObjectBytes(bucket: string, key: string, body: Buffer) {
+    this.objects.set(`${bucket}/${key}`, Buffer.from(body));
+  }
+  async getObjectBytes(bucket: string, key: string): Promise<Buffer> {
+    return this.objects.get(`${bucket}/${key}`) ?? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
+  }
 }
 
 class MockFcmSender extends FcmSender {
@@ -1577,5 +1587,177 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .set('Authorization', `Bearer ${adminTok}`)
       .send({ maxPerHour: 1000, maxCampaignsPerHour: 10 })
       .expect(200);
+  });
+
+  test('8. Notification Image Upload (JPG/PNG), Public CORS Streaming, Private Asset Guard, URL Validation & Image Render Audit', async () => {
+    mockFcm.ready = true;
+    mockFcm.sentPayloads = [];
+
+    const adminLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    const adminTok = adminLogin.body.accessToken as string;
+
+    const ownerBLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_b' })
+      .expect(201);
+    const ownerBTok = ownerBLogin.body.accessToken as string;
+    const ownerBUser = await prisma.user.findUniqueOrThrow({ where: { id: ownerBLogin.body.user.id } });
+
+    await prisma.devicePushToken.updateMany({ data: { isActive: false } });
+    const tokImgDev = 'fcm_img_audit_device_000111222555';
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/devices/register')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ token: tokImgDev, platform: 'ANDROID', language: 'en', timezone: 'Asia/Kolkata', city: 'Pune' })
+      .expect(201);
+
+    // 1. Upload valid JPEG -> stored in S3 & streamed publicly via /public/media/:id.jpg with Cross-Origin headers
+    const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]);
+    const jpgUp = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/upload-base64')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        category: 'NOTIFICATION_IMAGE',
+        fileName: 'promo.jpg',
+        contentType: 'image/jpeg',
+        base64Data: fakeJpg.toString('base64'),
+      })
+      .expect(201);
+    expect(jpgUp.body.publicUrl).toContain('/public/media/');
+
+    const publicJpgRes = await request(app.getHttpServer())
+      .get(`/api/v1/public/media/${jpgUp.body.id}.jpg`)
+      .expect(200);
+    expect(publicJpgRes.headers['content-type']).toContain('image/jpeg');
+    expect(publicJpgRes.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(Buffer.compare(Buffer.from(publicJpgRes.body), fakeJpg)).toBe(0);
+
+    // 2. Upload valid PNG + verify bad magic bytes rejected cleanly
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
+    const pngUp = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/upload-base64')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        category: 'NOTIFICATION_IMAGE',
+        fileName: 'banner.png',
+        contentType: 'image/png',
+        base64Data: fakePng.toString('base64'),
+      })
+      .expect(201);
+    expect(pngUp.body.publicUrl).toContain('.png');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/media/upload-base64')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        category: 'NOTIFICATION_IMAGE',
+        fileName: 'corrupt.png',
+        contentType: 'image/png',
+        base64Data: Buffer.from('not-a-valid-png-file-at-all').toString('base64'),
+      })
+      .expect(400);
+
+    // 3. Private DOC assets are NEVER exposed on /public/media/:id
+    const privateDoc = await prisma.mediaAsset.create({
+      data: {
+        key: 'admin-media/doc/secret.pdf',
+        bucket: 'dukan-sathi-test-bucket',
+        fileName: 'secret.pdf',
+        category: 'DOC',
+        contentType: 'application/pdf',
+      },
+    });
+    await request(app.getHttpServer()).get(`/api/v1/public/media/${privateDoc.id}`).expect(403);
+
+    // 4. URL Validator rejects non-HTTPS and private/local IPs cleanly
+    const badHttp = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/validate-image')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ url: 'http://example.com/banner.jpg' })
+      .expect(201);
+    expect(badHttp.body.valid).toBe(false);
+
+    const badLocal = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications/validate-image')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ url: 'https://127.0.0.1/secret.png' })
+      .expect(201);
+    expect(badLocal.body.valid).toBe(false);
+
+    // 5. Image Push dispatches public HTTPS imageUrl -> audit initially shows FCM_ACCEPTED (NOT yet device RENDERED)
+    const prodImgUrl = `https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1/public/media/${jpgUp.body.id}.jpg`;
+    const imgPush = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Big Sale Image',
+        body: 'Tap to claim!',
+        channel: 'PUSH',
+        category: 'ALERTS',
+        imageUrl: prodImgUrl,
+        respectQuietHours: false,
+        targetSegmentJson: { userEmail: ownerBUser.email! },
+        publishNow: true,
+      })
+      .expect(201);
+    expect(mockFcm.sentPayloads.length).toBe(1);
+    expect(mockFcm.sentPayloads[0].payload.imageUrl).toBe(prodImgUrl);
+
+    const auditAccepted = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${imgPush.body.id}/deliveries`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(auditAccepted.body[0].imageUrl).toBe(prodImgUrl);
+    expect(auditAccepted.body[0].imageStatus).toBe('FCM_ACCEPTED');
+
+    // Device reports IMAGE_FAILED -> audit logs exact failure reason
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/events')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ notificationId: imgPush.body.id, event: 'IMAGE_FAILED', deviceToken: tokImgDev, imageError: 'Timeout 6s' })
+      .expect(201);
+    const auditFailed = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${imgPush.body.id}/deliveries`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(auditFailed.body[0].imageStatus).toBe('FAILED');
+    expect(auditFailed.body[0].imageError).toBe('Timeout 6s');
+
+    // Device reports IMAGE_RENDERED -> audit updates cleanly to RENDERED
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/events')
+      .set('Authorization', `Bearer ${ownerBTok}`)
+      .send({ notificationId: imgPush.body.id, event: 'IMAGE_RENDERED', deviceToken: tokImgDev })
+      .expect(201);
+    const auditRendered = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${imgPush.body.id}/deliveries`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(auditRendered.body[0].imageStatus).toBe('RENDERED');
+    expect(auditRendered.body[0].imageError).toBe('');
+
+    // 6. Text-only notification continues to work with imageStatus=NONE
+    const textPush = await request(app.getHttpServer())
+      .post('/api/v1/admin/notifications')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Text Only Alert',
+        body: 'No image attached',
+        channel: 'PUSH',
+        category: 'ALERTS',
+        respectQuietHours: false,
+        targetSegmentJson: { userEmail: ownerBUser.email! },
+        publishNow: true,
+      })
+      .expect(201);
+    const textAudit = await request(app.getHttpServer())
+      .get(`/api/v1/admin/notifications/${textPush.body.id}/deliveries`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(textAudit.body[0].imageStatus).toBe('NONE');
+    expect(textAudit.body[0].imageUrl).toBe('');
   });
 });

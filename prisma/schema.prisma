@@ -1283,6 +1283,9 @@ model NotificationDeliveryLog {
   deviceTimezone      String    @default("")
   renderedTitle       String    @default("")
   renderedBody        String    @default("")
+  imageUrl            String    @default("")
+  imageStatus         String    @default("NONE") // NONE | FCM_ACCEPTED | RENDERED | FAILED
+  imageError          String    @default("")
   providerMessageId   String    @default("")
   errorCode           String    @default("")
   errorMessage        String    @default("")

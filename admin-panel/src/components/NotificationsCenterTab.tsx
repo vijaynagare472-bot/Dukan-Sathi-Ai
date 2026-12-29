@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   CheckCircle2,
@@ -7,18 +8,22 @@ import {
   Download,
   Eye,
   FlaskConical,
+  Image as ImageIcon,
   Layers,
+  Loader2,
   Plus,
+  RefreshCw,
   Send,
   Settings2,
   ShieldAlert,
   Sparkles,
   Trash2,
   Undo2,
+  Upload,
   Users,
   XCircle,
 } from 'lucide-react';
-import { API_BASE, apiFetch } from '../api';
+import { API_BASE, apiFetch, uploadNotificationImage } from '../api';
 
 export type Rec = Record<string, unknown>;
 
@@ -88,6 +93,14 @@ export function NotificationsAndCmsTab(props: NotificationsCenterProps) {
   const [nSyncInApp, setNSyncInApp] = useState(true);
   const [nCta, setNCta] = useState('/notifications');
   const [nImageUrl, setNImageUrl] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState('');
+  const [uploadWarning, setUploadWarning] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [imgPreviewStatus, setImgPreviewStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
+  const [imgPreviewError, setImgPreviewError] = useState('');
+  const [validatingUrl, setValidatingUrl] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [act1Label, setAct1Label] = useState('');
   const [act1Dest, setAct1Dest] = useState('/new-bill');
   const [act2Label, setAct2Label] = useState('');
@@ -275,6 +288,74 @@ export function NotificationsAndCmsTab(props: NotificationsCenterProps) {
     setMrTitle(trMap.mr?.title ?? '');
     setMrBody(trMap.mr?.body ?? '');
     onToast(`Loaded template "${String(tpl.name)}"`);
+  };
+
+  const handleImageFile = async (file: File) => {
+    setUploadError('');
+    setUploadWarning('');
+    setImgPreviewError('');
+    try {
+      const uploaded = await uploadNotificationImage(file, token, (pct) => setUploadProgress(pct));
+      setNImageUrl(uploaded.publicUrl);
+      setImgPreviewStatus('loading');
+      if (uploaded.sizeWarning) setUploadWarning(uploaded.sizeWarning);
+      onToast(`Uploaded ${file.name} (${Math.round(uploaded.sizeBytes / 1024)} KB)`);
+    } catch (err) {
+      setUploadError((err as Error).message);
+      onToast((err as Error).message);
+    } finally {
+      setTimeout(() => setUploadProgress(null), 700);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleImageUrlChange = (raw: string) => {
+    setNImageUrl(raw);
+    setUploadError('');
+    setUploadWarning('');
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setImgPreviewStatus('idle');
+      setImgPreviewError('');
+      return;
+    }
+    if (!trimmed.startsWith('https://')) {
+      setImgPreviewStatus('error');
+      setImgPreviewError('Image URL must start with https:// (required by Android & FCM).');
+      return;
+    }
+    setImgPreviewError('');
+    setImgPreviewStatus('loading');
+  };
+
+  const validateImageUrlLive = async () => {
+    const clean = nImageUrl.trim();
+    if (!clean) return;
+    setValidatingUrl(true);
+    setImgPreviewError('');
+    setUploadWarning('');
+    try {
+      const res = await apiFetch<{
+        valid: boolean;
+        reachable: boolean;
+        contentType?: string;
+        sizeBytes?: number;
+        fcmSizeWarning?: string | null;
+        error?: string;
+      }>('/admin/notifications/validate-image', { method: 'POST', body: JSON.stringify({ url: clean }) }, token);
+      if (!res.valid || !res.reachable) {
+        setImgPreviewStatus('error');
+        setImgPreviewError(res.error || 'Image URL is unreachable.');
+      } else {
+        setImgPreviewStatus('loaded');
+        if (res.fcmSizeWarning) setUploadWarning(res.fcmSizeWarning);
+        onToast(`Image verified (${res.contentType}, ${Math.round((res.sizeBytes ?? 0) / 1024)} KB)`);
+      }
+    } catch (err) {
+      setImgPreviewError((err as Error).message);
+    } finally {
+      setValidatingUrl(false);
+    }
   };
 
   const handleDispatchFeedback = (res: Rec, fallbackToast: string) => {
@@ -597,10 +678,141 @@ export function NotificationsAndCmsTab(props: NotificationsCenterProps) {
               <label className="field"><span>Language Filter</span><select value={nLang} onChange={(e) => setNLang(e.target.value)}><option value="ALL">ALL</option><option value="en">en</option><option value="hi">hi</option><option value="mr">mr</option></select></label>
             </div>
 
-            <h4 style={{ margin: '12px 0 8px' }}>2. Rich Media & Action Buttons</h4>
+            <h4 style={{ margin: '12px 0 8px' }}>2. Rich Media Image Upload & Action Buttons</h4>
+            <div className="panel" style={{ background: 'var(--surface-2)', marginBottom: 10, padding: 12 }}>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) void handleImageFile(dropped);
+                }}
+                style={{
+                  border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 12,
+                  padding: 14,
+                  textAlign: 'center',
+                  background: dragOver ? 'rgba(15, 118, 110, 0.08)' : 'transparent',
+                  transition: 'all 0.15s ease',
+                  marginBottom: 10,
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleImageFile(f);
+                  }}
+                />
+                <div className="row" style={{ justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <ImageIcon size={18} />
+                  <span style={{ fontSize: 12.5 }}>Drag & drop JPG, JPEG, PNG or WEBP here (max 5 MB, recommended ≤ 1 MB)</span>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={uploadProgress !== null}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> {nImageUrl.trim() ? 'Replace Image' : 'Upload Image'}
+                  </button>
+                  {nImageUrl.trim() && (
+                    <button
+                      type="button"
+                      className="btn danger sm"
+                      onClick={() => handleImageUrlChange('')}
+                    >
+                      <Trash2 size={13} /> Remove Image
+                    </button>
+                  )}
+                </div>
+
+                {uploadProgress !== null && (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+                      <div style={{ width: `${uploadProgress}%`, height: '100%', background: '#14b8a6', transition: 'width 0.15s ease' }} />
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>Uploading to S3... {uploadProgress}%</div>
+                  </div>
+                )}
+
+                {uploadError && (
+                  <div style={{ marginTop: 8, color: '#fca5a5', fontSize: 12 }}>
+                    <AlertTriangle size={13} style={{ verticalAlign: 'middle' }} /> {uploadError}
+                  </div>
+                )}
+                {uploadWarning && (
+                  <div style={{ marginTop: 6, color: '#fbbf24', fontSize: 12 }}>
+                    <AlertTriangle size={13} style={{ verticalAlign: 'middle' }} /> {uploadWarning}
+                  </div>
+                )}
+              </div>
+
+              <div className="row" style={{ gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
+                <label className="field" style={{ flex: 1, minWidth: 220 }}>
+                  <span>Or Enter Public HTTPS Image URL</span>
+                  <input
+                    value={nImageUrl}
+                    onChange={(e) => handleImageUrlChange(e.target.value)}
+                    placeholder="https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1/public/media/..."
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={!nImageUrl.trim() || validatingUrl}
+                  onClick={() => void validateImageUrlLive()}
+                >
+                  {validatingUrl ? <Loader2 size={13} /> : <RefreshCw size={13} />} Verify URL
+                </button>
+              </div>
+
+              {nImageUrl.trim() && (
+                <div style={{ marginTop: 10 }}>
+                  {imgPreviewStatus === 'loading' && (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>Loading image preview...</div>
+                  )}
+                  {imgPreviewStatus === 'error' && (
+                    <div style={{ fontSize: 12, color: '#fca5a5', marginBottom: 6 }}>
+                      <XCircle size={13} style={{ verticalAlign: 'middle' }} /> {imgPreviewError || 'Failed to load image preview. Check URL permissions/HTTPS.'}
+                    </div>
+                  )}
+                  {nImageUrl.trim().startsWith('https://') && (
+                    <img
+                      key={nImageUrl.trim()}
+                      src={nImageUrl.trim()}
+                      alt="Notification banner thumbnail"
+                      onLoad={() => {
+                        setImgPreviewStatus('loaded');
+                        setImgPreviewError('');
+                      }}
+                      onError={() => {
+                        setImgPreviewStatus('error');
+                        setImgPreviewError('Image could not be loaded by browser. Verify public HTTPS accessibility.');
+                      }}
+                      style={{
+                        display: imgPreviewStatus === 'error' ? 'none' : 'block',
+                        maxHeight: 110,
+                        maxWidth: '100%',
+                        borderRadius: 10,
+                        objectFit: 'cover',
+                        border: '1px solid var(--border)',
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="form-grid" style={{ marginBottom: 10 }}>
               <label className="field"><span>Primary Tap Destination</span><select value={nCta} onChange={(e) => setNCta(e.target.value)}>{DESTINATIONS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}</select></label>
-              <label className="field"><span>Image URL (HTTPS, Optional)</span><input value={nImageUrl} onChange={(e) => setNImageUrl(e.target.value)} placeholder="https://.../banner.png" /></label>
               <label className="field"><span>Button 1 Label</span><input value={act1Label} onChange={(e) => setAct1Label(e.target.value)} placeholder="e.g. Create Bill" /></label>
               <label className="field"><span>Button 1 Action</span><select value={act1Dest} onChange={(e) => setAct1Dest(e.target.value)}>{DESTINATIONS.filter((d) => d.value).map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}</select></label>
               <label className="field"><span>Button 2 Label</span><input value={act2Label} onChange={(e) => setAct2Label(e.target.value)} placeholder="e.g. Upgrade Plan" /></label>
@@ -697,30 +909,67 @@ export function NotificationsAndCmsTab(props: NotificationsCenterProps) {
             </div>
           </div>
 
-          {/* Right Panel: Mobile Preview & Test Mode */}
+          {/* Right Panel: Expanded Android Notification Preview & Test Mode */}
           <div className="panel">
-            <h4 style={{ marginTop: 0 }}><Eye size={15} style={{ verticalAlign: 'middle' }} /> Live Mobile Preview ({activeLangTab.toUpperCase()})</h4>
+            <h4 style={{ marginTop: 0 }}><Eye size={15} style={{ verticalAlign: 'middle' }} /> Android Expanded Shade Preview ({activeLangTab.toUpperCase()})</h4>
             <div style={{
-              borderRadius: 16,
+              borderRadius: 18,
               padding: 14,
               background: 'linear-gradient(145deg, #0f172a, #1e293b)',
-              border: '1px solid rgba(255,255,255,0.12)',
+              border: '1px solid rgba(255,255,255,0.14)',
               color: '#f8fafc',
               marginBottom: 14,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
             }}>
-              <div className="row" style={{ justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
-                <span>DUKAN SAATHI • {nCategory}</span>
-                <span>now • {nPriority}</span>
+              <div className="row" style={{ justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>
+                <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                  <span style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 6,
+                    background: 'linear-gradient(135deg, #0f766e, #14b8a6)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    fontSize: 10,
+                    color: '#fff',
+                  }}>₹</span>
+                  <span>Dukan Saathi • {nCategory} • now</span>
+                </div>
+                <span className={`badge ${nPriority === 'URGENT' ? 'off' : 'info'}`}>{nPriority}</span>
               </div>
-              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{previewTitle}</div>
+              <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>{previewTitle}</div>
               <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.4 }}>{previewBody}</div>
               {nImageUrl.trim() && (
-                <img src={nImageUrl.trim()} alt="Rich preview" style={{ width: '100%', maxHeight: 130, objectFit: 'cover', borderRadius: 10, marginTop: 8 }} />
+                <div style={{ marginTop: 10 }}>
+                  {imgPreviewStatus === 'error' ? (
+                    <div style={{
+                      padding: 10,
+                      borderRadius: 10,
+                      background: 'rgba(239, 68, 68, 0.14)',
+                      border: '1px solid rgba(239, 68, 68, 0.4)',
+                      fontSize: 11.5,
+                      color: '#fca5a5',
+                    }}>
+                      {imgPreviewError || 'Attached image cannot be loaded.'}
+                    </div>
+                  ) : nImageUrl.trim().startsWith('https://') ? (
+                    <>
+                      <img
+                        src={nImageUrl.trim()}
+                        alt="Android BigPicture expanded preview"
+                        style={{ width: '100%', maxHeight: 165, objectFit: 'cover', borderRadius: 10 }}
+                      />
+                      <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>Expanded Android BigPictureStyle</div>
+                    </>
+                  ) : null}
+                </div>
               )}
               {(act1Label.trim() || act2Label.trim()) && (
-                <div className="row" style={{ marginTop: 8, gap: 8 }}>
-                  {act1Label.trim() && <span className="badge info">{act1Label.trim()}</span>}
-                  {act2Label.trim() && <span className="badge info">{act2Label.trim()}</span>}
+                <div className="row" style={{ marginTop: 10, gap: 10, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
+                  {act1Label.trim() && <span style={{ color: '#5eead4', fontWeight: 700, fontSize: 12 }}>{act1Label.trim()}</span>}
+                  {act2Label.trim() && <span style={{ color: '#5eead4', fontWeight: 700, fontSize: 12 }}>{act2Label.trim()}</span>}
                 </div>
               )}
             </div>
@@ -892,23 +1141,56 @@ export function NotificationsAndCmsTab(props: NotificationsCenterProps) {
           {deliveryModalId && (
             <div className="panel" style={{ marginTop: 14, background: 'var(--surface-2)' }}>
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                <strong>Per-Device Delivery Logs ({deliveryModalId.slice(-8)})</strong>
+                <div>
+                  <strong>Per-Device FCM Delivery & Image Render Audit</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                    Notification ID: <code>{deliveryModalId}</code> • FCM Acceptance is tracked separately from actual device image render
+                  </div>
+                </div>
                 <button className="btn ghost sm" onClick={() => setDeliveryModalId(null)}>Close</button>
               </div>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Device / City / TZ</th><th>Token</th><th>Variant</th><th>Status</th><th>Attempts</th><th>Error / Msg ID</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>Device / City / TZ</th>
+                      <th>Token</th>
+                      <th>Image URL & Device Render</th>
+                      <th>FCM Status</th>
+                      <th>Attempts</th>
+                      <th>Failure / Image Error Reason</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {deliveryLogs.map((dl) => {
+                    {deliveryLogs.length === 0 ? (
+                      <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>No device delivery logs recorded yet.</td></tr>
+                    ) : deliveryLogs.map((dl) => {
                       const dev = dl.deviceToken as Rec | undefined;
+                      const dlImg = String(dl.imageUrl || '');
+                      const imgStat = String(dl.imageStatus || (dlImg ? 'FCM_ACCEPTED' : 'NONE'));
                       return (
                         <tr key={String(dl.id)}>
                           <td>{String(dev?.platform ?? 'ANDROID')} • {String(dev?.city || '-')} ({String(dl.deviceTimezone || dev?.timezone || '')})</td>
-                          <td><code>{String(dl.tokenMasked)}</code></td>
-                          <td><span className="badge info">{String(dl.abVariant ?? 'A')}</span></td>
+                          <td><code>{String(dl.tokenMasked)}</code> • <span className="badge info">{String(dl.abVariant ?? 'A')}</span></td>
+                          <td>
+                            {dlImg ? (
+                              <div style={{ fontSize: 11 }}>
+                                <span className={`badge ${imgStat === 'RENDERED' ? '' : imgStat === 'FAILED' ? 'off' : 'warn'}`}>
+                                  {imgStat === 'FCM_ACCEPTED' ? 'FCM ACCEPTED (Device Unconfirmed)' : imgStat}
+                                </span>
+                                <div style={{ marginTop: 3 }}>
+                                  <a href={dlImg} target="_blank" rel="noreferrer" style={{ color: '#5eead4' }}>
+                                    {dlImg.length > 42 ? `${dlImg.slice(0, 40)}...` : dlImg}
+                                  </a>
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: 11, color: 'var(--muted)' }}>Text Only</span>
+                            )}
+                          </td>
                           <td><span className={`badge ${['SENT', 'DELIVERED', 'OPENED', 'CLICKED'].includes(String(dl.status)) ? '' : 'off'}`}>{String(dl.status)}</span></td>
                           <td>{String(dl.attemptCount ?? 1)}</td>
-                          <td style={{ fontSize: 11.5 }}>{String(dl.errorCode || dl.errorMessage || dl.providerMessageId || '-')}</td>
+                          <td style={{ fontSize: 11.5 }}>{String(dl.imageError || dl.errorCode || dl.errorMessage || dl.providerMessageId || '-')}</td>
                         </tr>
                       );
                     })}

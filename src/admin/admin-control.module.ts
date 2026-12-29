@@ -660,7 +660,7 @@ export class AssignRbacDto {
 }
 
 export class AdminPresignMediaDto {
-  @IsEnum(['LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON', 'VIDEO', 'DOC'])
+  @IsEnum(['NOTIFICATION_IMAGE', 'LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON', 'VIDEO', 'DOC'])
   category: string;
 
   @IsString()
@@ -675,6 +675,32 @@ export class AdminPresignMediaDto {
   @Min(0)
   @Max(25 * 1024 * 1024)
   sizeBytes?: number;
+}
+
+export class UploadBase64MediaDto {
+  @IsEnum(['NOTIFICATION_IMAGE', 'LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON'])
+  category: string;
+
+  @IsString()
+  @MinLength(1)
+  fileName: string;
+
+  @IsEnum(['image/jpeg', 'image/png', 'image/webp'])
+  contentType: string;
+
+  @IsString()
+  @MinLength(16)
+  base64Data: string;
+
+  @IsOptional()
+  @IsArray()
+  tags?: string[];
+}
+
+export class ValidateImageUrlDto {
+  @IsString()
+  @MinLength(8)
+  url: string;
 }
 
 export class ConfirmMediaDto {
@@ -1880,13 +1906,53 @@ export class AdminControlService {
     };
   }
 
-  // ---------------- Admin Media Library (Private S3) ----------------
-  async listMedia(category?: string) {
-    return this.prisma.mediaAsset.findMany({
+  // ---------------- Admin Media Library (Private S3 + Safe Public HTTPS Proxy) ----------------
+  private buildPublicMediaUrl(id: string, fileName: string, category: string, reqHost?: string): string {
+    if (!['NOTIFICATION_IMAGE', 'BANNER', 'AD_CREATIVE', 'LOGO', 'BACKGROUND', 'ICON'].includes(category)) {
+      return '';
+    }
+    const configured = (this.config.get<string>('PUBLIC_API_BASE_URL') ?? '').trim().replace(/\/+$/, '');
+    const nodeEnv = (this.config.get<string>('NODE_ENV') ?? 'development').toLowerCase();
+    const apiBase =
+      configured ||
+      (nodeEnv === 'production'
+        ? 'https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1'
+        : reqHost && !reqHost.includes('127.0.0.1') && !reqHost.includes('localhost')
+          ? `https://${reqHost}/api/v1`
+          : `http://${reqHost || '127.0.0.1:3000'}/api/v1`);
+    const extMatch = fileName.toLowerCase().match(/\.(jpg|jpeg|png|webp)$/);
+    const ext = extMatch ? `.${extMatch[1]}` : '.png';
+    return `${apiBase}/public/media/${id}${ext}`;
+  }
+
+  private assertImageMagicBytes(buf: Buffer, contentType: string) {
+    if (buf.length < 12) throw new BadRequestException('Image file is corrupted or too small.');
+    if (buf.length > 5 * 1024 * 1024) throw new BadRequestException('Image exceeds 5 MB maximum upload limit.');
+    if (contentType === 'image/jpeg') {
+      if (buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) {
+        throw new BadRequestException('File bytes do not match JPEG format.');
+      }
+    } else if (contentType === 'image/png') {
+      if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
+        throw new BadRequestException('File bytes do not match PNG format.');
+      }
+    } else if (contentType === 'image/webp') {
+      if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
+        throw new BadRequestException('File bytes do not match WEBP format.');
+      }
+    }
+  }
+
+  async listMedia(category?: string, reqHost?: string) {
+    const rows = await this.prisma.mediaAsset.findMany({
       where: category ? { category } : {},
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    return rows.map((r) => ({
+      ...r,
+      publicUrl: this.buildPublicMediaUrl(r.id, r.fileName, r.category, reqHost),
+    }));
   }
 
   async presignAdminMediaUpload(dto: AdminPresignMediaDto) {
@@ -1900,7 +1966,7 @@ export class AdminControlService {
     return { bucket: this.bucket, key, uploadUrl, expiresInSeconds: 300 };
   }
 
-  async confirmMediaUpload(actorId: string, dto: ConfirmMediaDto) {
+  async confirmMediaUpload(actorId: string, dto: ConfirmMediaDto, reqHost?: string) {
     const asset = await this.prisma.mediaAsset.create({
       data: {
         key: dto.key,
@@ -1913,9 +1979,90 @@ export class AdminControlService {
         uploadedByUserId: actorId,
       },
     });
+    const publicUrl = this.buildPublicMediaUrl(asset.id, asset.fileName, asset.category, reqHost);
     const downloadUrl = this.bucket ? await this.signer.getDownloadUrl(this.bucket, dto.key) : '';
     await this.logAction(actorId, 'UPLOAD_MEDIA_ASSET', 'MediaAsset', asset.id, null, { key: dto.key, category: dto.category });
-    return { ...asset, downloadUrl };
+    return { ...asset, publicUrl, downloadUrl };
+  }
+
+  async uploadBase64Media(actorId: string, dto: UploadBase64MediaDto, reqHost?: string) {
+    if (!this.bucket) {
+      throw new ServiceUnavailableException('AWS S3 storage is not configured (set S3_BUCKET).');
+    }
+    const stripped = dto.base64Data.includes(',') ? dto.base64Data.split(',').pop() ?? '' : dto.base64Data;
+    const buf = Buffer.from(stripped.trim(), 'base64');
+    this.assertImageMagicBytes(buf, dto.contentType);
+
+    const clean = dto.fileName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'image.png';
+    const key = `admin-media/${dto.category.toLowerCase()}/${Date.now()}_${clean}`;
+    await this.signer.putObjectBytes(this.bucket, key, buf, dto.contentType);
+
+    const asset = await this.prisma.mediaAsset.create({
+      data: {
+        key,
+        bucket: this.bucket,
+        fileName: clean,
+        category: dto.category,
+        contentType: dto.contentType,
+        sizeBytes: buf.length,
+        tagsJson: (dto.tags ?? []) as never,
+        uploadedByUserId: actorId,
+      },
+    });
+    const publicUrl = this.buildPublicMediaUrl(asset.id, asset.fileName, asset.category, reqHost);
+    const downloadUrl = await this.signer.getDownloadUrl(this.bucket, key);
+    await this.logAction(actorId, 'UPLOAD_MEDIA_ASSET', 'MediaAsset', asset.id, null, {
+      key,
+      category: dto.category,
+      sizeBytes: buf.length,
+    });
+    return { ...asset, publicUrl, downloadUrl };
+  }
+
+  async validateNotificationImageUrl(rawUrl: string) {
+    const clean = (rawUrl ?? '').trim();
+    if (!clean) {
+      return { valid: false, reachable: false, error: 'Image URL is empty.' };
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(clean);
+    } catch {
+      return { valid: false, reachable: false, error: 'Invalid URL format.' };
+    }
+    if (parsed.protocol !== 'https:') {
+      return { valid: false, reachable: false, error: 'Image URL must use HTTPS for Android FCM and Play Services.' };
+    }
+    if (/^(localhost|127\.0\.0\.1|10\.|192\.168\.)/i.test(parsed.hostname)) {
+      return { valid: false, reachable: false, error: 'Localhost/private IP URLs cannot be fetched by FCM or Android devices.' };
+    }
+
+    try {
+      const resp = await fetch(clean, { method: 'GET', signal: AbortSignal.timeout(5000) });
+      const ct = (resp.headers.get('content-type') ?? '').toLowerCase();
+      if (!resp.ok) {
+        return { valid: true, reachable: false, error: `Server returned HTTP ${resp.status} when fetching image.` };
+      }
+      if (!ct.startsWith('image/')) {
+        return { valid: true, reachable: false, error: `URL returned "${ct || 'unknown'}" instead of an image MIME type.` };
+      }
+      const lenHeader = Number(resp.headers.get('content-length') ?? 0);
+      const buf = lenHeader > 0 ? null : Buffer.from(await resp.arrayBuffer());
+      const sizeBytes = lenHeader > 0 ? lenHeader : (buf?.length ?? 0);
+      return {
+        valid: true,
+        reachable: true,
+        contentType: ct,
+        sizeBytes,
+        fcmSizeWarning: sizeBytes > 1024 * 1024 ? 'Image exceeds 1 MB; Android FCM recommends <= 1 MB for reliable delivery.' : null,
+      };
+    } catch (err) {
+      return {
+        valid: true,
+        reachable: false,
+        error: `Image could not be fetched from server: ${err instanceof Error ? err.message : 'Timeout/Network error'}`,
+      };
+    }
   }
 
   async presignAdminMediaDownload(id: string) {
@@ -2163,6 +2310,11 @@ export class AdminControlController {
     return this.svc.sendTestPush(actor.userId, dto);
   }
 
+  @Post('notifications/validate-image')
+  validateNotificationImage(@Body() dto: ValidateImageUrlDto) {
+    return this.svc.validateNotificationImageUrl(dto.url);
+  }
+
   @Post('notifications')
   createNotification(
     @CurrentUser() actor: AuthenticatedUser,
@@ -2306,8 +2458,8 @@ export class AdminControlController {
 
   // Admin Media Library (S3)
   @Get('media')
-  listMedia(@Query('category') category?: string) {
-    return this.svc.listMedia(category);
+  listMedia(@Query('category') category?: string, @Req() req?: { headers?: Record<string, string> }) {
+    return this.svc.listMedia(category, req?.headers?.host);
   }
 
   @Post('media/presign-upload')
@@ -2315,9 +2467,22 @@ export class AdminControlController {
     return this.svc.presignAdminMediaUpload(dto);
   }
 
+  @Post('media/upload-base64')
+  uploadBase64(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: UploadBase64MediaDto,
+    @Req() req?: { headers?: Record<string, string> },
+  ) {
+    return this.svc.uploadBase64Media(actor.userId, dto, req?.headers?.host);
+  }
+
   @Post('media/confirm')
-  confirmMedia(@CurrentUser() actor: AuthenticatedUser, @Body() dto: ConfirmMediaDto) {
-    return this.svc.confirmMediaUpload(actor.userId, dto);
+  confirmMedia(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: ConfirmMediaDto,
+    @Req() req?: { headers?: Record<string, string> },
+  ) {
+    return this.svc.confirmMediaUpload(actor.userId, dto, req?.headers?.host);
   }
 
   @Post('media/:id/presign-download')

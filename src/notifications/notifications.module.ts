@@ -248,8 +248,8 @@ export class TrackNotificationEventDto {
   @IsString()
   notificationId: string;
 
-  @IsEnum(['DELIVERED', 'OPENED', 'CLICKED', 'CONVERTED'])
-  event: 'DELIVERED' | 'OPENED' | 'CLICKED' | 'CONVERTED';
+  @IsEnum(['DELIVERED', 'OPENED', 'CLICKED', 'CONVERTED', 'IMAGE_RENDERED', 'IMAGE_FAILED'])
+  event: 'DELIVERED' | 'OPENED' | 'CLICKED' | 'CONVERTED' | 'IMAGE_RENDERED' | 'IMAGE_FAILED';
 
   @IsOptional()
   @IsString()
@@ -262,6 +262,10 @@ export class TrackNotificationEventDto {
   @IsOptional()
   @IsString()
   channel?: string;
+
+  @IsOptional()
+  @IsString()
+  imageError?: string;
 }
 
 export interface PushDispatchSummary {
@@ -619,10 +623,11 @@ export class PushNotificationsService {
             userId: actor.userId,
             deviceTokenId: dev.id,
             tokenMasked: dev.tokenMasked,
-            status: dto.event,
+            status: dto.event.startsWith('IMAGE_') ? 'DELIVERED' : dto.event,
             abVariant: dto.abVariant === 'B' ? 'B' : 'A',
             channelUsed: dto.channel ?? notif.channel,
             deviceTimezone: dev.timezone,
+            imageUrl: notif.imageUrl ?? '',
           },
         });
       }
@@ -633,7 +638,23 @@ export class PushNotificationsService {
       let incClick = 0;
       let incConv = 0;
 
-      if (dto.event === 'DELIVERED' && !existing.deliveredAt) {
+      if (dto.event === 'IMAGE_RENDERED') {
+        patch.imageStatus = 'RENDERED';
+        patch.imageError = '';
+        if (!existing.deliveredAt) {
+          patch.deliveredAt = now;
+          if (existing.status === 'SENT' || existing.status === 'SCHEDULED') patch.status = 'DELIVERED';
+          incDelivered = 1;
+        }
+      } else if (dto.event === 'IMAGE_FAILED') {
+        patch.imageStatus = 'FAILED';
+        patch.imageError = (dto.imageError ?? 'Device failed to download notification image').slice(0, 300);
+        if (!existing.deliveredAt) {
+          patch.deliveredAt = now;
+          if (existing.status === 'SENT' || existing.status === 'SCHEDULED') patch.status = 'DELIVERED';
+          incDelivered = 1;
+        }
+      } else if (dto.event === 'DELIVERED' && !existing.deliveredAt) {
         patch.deliveredAt = now;
         if (existing.status === 'SENT' || existing.status === 'SCHEDULED') patch.status = 'DELIVERED';
         incDelivered = 1;
@@ -681,6 +702,9 @@ export class PushNotificationsService {
     }
 
     // Fallback when user interacts in-app without a registered FCM token
+    if (dto.event.startsWith('IMAGE_')) {
+      return { recorded: true, event: dto.event };
+    }
     await this.prisma.adminNotification.update({
       where: { id: notif.id },
       data:
@@ -1178,6 +1202,9 @@ export class PushNotificationsService {
               deviceTimezone: sanitizeTimezone(dev.timezone || dev.user.timezone),
               renderedTitle: msg.title,
               renderedBody: msg.body,
+              imageUrl: msg.imageUrl ?? '',
+              imageStatus: msg.imageUrl ? (item?.success ? 'FCM_ACCEPTED' : 'FAILED') : 'NONE',
+              imageError: msg.imageUrl && !item?.success ? (item?.errorMessage || item?.errorCode || 'FCM rejected message').slice(0, 300) : '',
               providerMessageId: item?.messageId ?? '',
               errorCode: item?.errorCode ?? '',
               errorMessage: (item?.errorMessage ?? '').slice(0, 400),
@@ -1194,6 +1221,9 @@ export class PushNotificationsService {
               deviceTimezone: sanitizeTimezone(dev.timezone || dev.user.timezone),
               renderedTitle: msg.title,
               renderedBody: msg.body,
+              imageUrl: msg.imageUrl ?? '',
+              imageStatus: msg.imageUrl ? (item?.success ? 'FCM_ACCEPTED' : 'FAILED') : 'NONE',
+              imageError: msg.imageUrl && !item?.success ? (item?.errorMessage || item?.errorCode || 'FCM rejected message').slice(0, 300) : '',
               providerMessageId: item?.messageId ?? '',
               errorCode: item?.errorCode ?? '',
               errorMessage: (item?.errorMessage ?? '').slice(0, 400),
@@ -1394,6 +1424,12 @@ export class PushNotificationsService {
         where: { id: log.id },
         data: {
           status: item?.success ? 'SENT' : isPerm ? 'INVALID_TOKEN' : 'FAILED',
+          imageUrl: log.notification.imageUrl ?? '',
+          imageStatus: log.notification.imageUrl ? (item?.success ? 'FCM_ACCEPTED' : 'FAILED') : 'NONE',
+          imageError:
+            log.notification.imageUrl && !item?.success
+              ? (item?.errorMessage || item?.errorCode || 'FCM rejected message').slice(0, 300)
+              : '',
           providerMessageId: item?.messageId ?? '',
           errorCode: item?.errorCode ?? '',
           errorMessage: (item?.errorMessage ?? '').slice(0, 400),

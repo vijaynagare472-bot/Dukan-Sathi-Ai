@@ -2,9 +2,14 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
+  Get,
   Injectable,
   Module,
+  NotFoundException,
+  Param,
   Post,
+  Res,
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
@@ -12,6 +17,7 @@ import { ConfigService } from '@nestjs/config';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { IsEnum, IsString, MinLength } from 'class-validator';
+import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { BusinessContextGuard } from '../common/guards/business-context.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -20,6 +26,15 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
 
 const FOLDERS = ['product_photo', 'avatar', 'invoice_pdf', 'backup_db'] as const;
+
+export const PUBLIC_SAFE_MEDIA_CATEGORIES = new Set([
+  'NOTIFICATION_IMAGE',
+  'BANNER',
+  'AD_CREATIVE',
+  'LOGO',
+  'BACKGROUND',
+  'ICON',
+]);
 
 export class PresignUploadDto {
   @IsEnum(FOLDERS)
@@ -43,6 +58,8 @@ export abstract class S3Signer {
   abstract getUploadUrl(bucket: string, key: string, contentType: string): Promise<string>;
   abstract getDownloadUrl(bucket: string, key: string): Promise<string>;
   abstract deleteObject(bucket: string, key: string): Promise<void>;
+  abstract putObjectBytes(bucket: string, key: string, body: Buffer, contentType: string): Promise<void>;
+  abstract getObjectBytes(bucket: string, key: string): Promise<Buffer>;
 }
 
 @Injectable()
@@ -72,6 +89,26 @@ export class AwsS3Signer extends S3Signer {
 
   async deleteObject(bucket: string, key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+  }
+
+  async putObjectBytes(bucket: string, key: string, body: Buffer, contentType: string) {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  async getObjectBytes(bucket: string, key: string): Promise<Buffer> {
+    const out = await this.client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (!out.Body) {
+      throw new NotFoundException('Empty S3 object body');
+    }
+    const bytes = await out.Body.transformToByteArray();
+    return Buffer.from(bytes);
   }
 }
 
@@ -136,8 +173,48 @@ export class MediaController {
   }
 }
 
+/**
+ * Public unauthenticated read-only image streaming endpoint for safe marketing/CMS assets ONLY
+ * (notification images, banners, ads, logos). Keeps the S3 bucket completely private while
+ * giving FCM, Android NotificationCompat, and browser previews a permanent HTTPS URL.
+ */
+@Controller('public/media')
+export class PublicMediaController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly signer: S3Signer,
+  ) {}
+
+  @Get(':assetRef')
+  async servePublicAsset(
+    @Param('assetRef') assetRef: string,
+    @Res() res: { setHeader: (k: string, v: string) => void; send: (buf: Buffer) => void },
+  ) {
+    const cleanId = assetRef.replace(/\.[A-Za-z0-9]{2,5}$/, '').trim();
+    if (!cleanId) throw new NotFoundException('Media asset not found');
+
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: cleanId } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    if (!PUBLIC_SAFE_MEDIA_CATEGORIES.has(asset.category)) {
+      throw new ForbiddenException('Asset is not marked public');
+    }
+    if (!asset.bucket || asset.bucket === 'local') {
+      throw new NotFoundException('Media storage unavailable');
+    }
+
+    const bytes = await this.signer.getObjectBytes(asset.bucket, asset.key);
+    res.setHeader('Content-Type', asset.contentType || 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(bytes);
+  }
+}
+
 @Module({
-  controllers: [MediaController],
+  controllers: [MediaController, PublicMediaController],
   providers: [MediaService, AwsS3Signer, { provide: S3Signer, useExisting: AwsS3Signer }],
   exports: [MediaService, S3Signer],
 })

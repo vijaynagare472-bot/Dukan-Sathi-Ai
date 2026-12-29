@@ -152,7 +152,7 @@ export async function uploadMediaViaPresign(
   });
   if (!putRes.ok) throw new Error(`S3 upload failed (HTTP ${putRes.status})`);
 
-  return apiFetch<{ id: string; key: string; downloadUrl: string; fileName: string }>(
+  return apiFetch<{ id: string; key: string; downloadUrl: string; publicUrl?: string; fileName: string }>(
     '/admin/media/confirm',
     {
       method: 'POST',
@@ -167,4 +167,153 @@ export async function uploadMediaViaPresign(
     },
     token,
   );
+}
+
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function inferImageMime(file: File): string {
+  const t = (file.type || '').toLowerCase();
+  if (ALLOWED_IMAGE_TYPES.has(t)) return t;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return '';
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Could not read selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function xhrUploadWithProgress(
+  method: string,
+  url: string,
+  body: XMLHttpRequestBodyInit,
+  headers: Record<string, string>,
+  onProgress: (pct: number) => void,
+): Promise<{ status: number; responseText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        onProgress(Math.min(95, Math.round((evt.loaded / evt.total) * 95)));
+      }
+    };
+    xhr.onload = () => resolve({ status: xhr.status, responseText: xhr.responseText || '' });
+    xhr.onerror = () => reject(new Error('Network upload error'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out'));
+    xhr.timeout = 60_000;
+    xhr.send(body);
+  });
+}
+
+export async function uploadNotificationImage(
+  file: File,
+  token: string,
+  onProgress: (pct: number) => void,
+): Promise<{ id: string; publicUrl: string; sizeBytes: number; contentType: string; sizeWarning?: string }> {
+  const mime = inferImageMime(file);
+  if (!mime) {
+    throw new Error('Unsupported format. Please upload JPG, JPEG, PNG, or WEBP.');
+  }
+  if (file.size <= 0) {
+    throw new Error('Selected file is empty.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Image exceeds 5 MB limit. Please compress or pick a smaller image.');
+  }
+  const sizeWarning =
+    file.size > 1024 * 1024
+      ? `Image is ${(file.size / (1024 * 1024)).toFixed(2)} MB. Android FCM recommends <= 1 MB for reliable delivery.`
+      : undefined;
+
+  onProgress(5);
+  try {
+    const pre = await apiFetch<{ bucket: string; key: string; uploadUrl: string }>(
+      '/admin/media/presign-upload',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          category: 'NOTIFICATION_IMAGE',
+          fileName: file.name,
+          contentType: mime,
+          sizeBytes: file.size,
+        }),
+      },
+      token,
+    );
+    const put = await xhrUploadWithProgress('PUT', pre.uploadUrl, file, { 'Content-Type': mime }, onProgress);
+    if (put.status < 200 || put.status >= 300) {
+      throw new Error(`Direct S3 PUT HTTP ${put.status}`);
+    }
+    const conf = await apiFetch<{ id: string; publicUrl?: string; downloadUrl?: string }>(
+      '/admin/media/confirm',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          key: pre.key,
+          fileName: file.name,
+          category: 'NOTIFICATION_IMAGE',
+          contentType: mime,
+          sizeBytes: file.size,
+          tags: ['notification'],
+        }),
+      },
+      token,
+    );
+    onProgress(100);
+    return {
+      id: conf.id,
+      publicUrl: conf.publicUrl || conf.downloadUrl || '',
+      sizeBytes: file.size,
+      contentType: mime,
+      sizeWarning,
+    };
+  } catch {
+    // Fallback to backend authenticated upload endpoint if direct S3 PUT CORS rejects localhost/proxy
+    const latestToken = loadSession()?.accessToken || token;
+    const base64Data = await readFileAsBase64(file);
+    const res = await xhrUploadWithProgress(
+      'POST',
+      `${API_BASE}/admin/media/upload-base64`,
+      JSON.stringify({
+        category: 'NOTIFICATION_IMAGE',
+        fileName: file.name,
+        contentType: mime,
+        base64Data,
+        tags: ['notification'],
+      }),
+      {
+        'Content-Type': 'application/json',
+        ...(latestToken ? { Authorization: `Bearer ${latestToken}` } : {}),
+      },
+      onProgress,
+    );
+    if (res.status < 200 || res.status >= 300) {
+      let msg = `Upload failed (HTTP ${res.status})`;
+      try {
+        const parsed = JSON.parse(res.responseText) as { message?: string | string[] };
+        if (parsed.message) msg = Array.isArray(parsed.message) ? parsed.message.join(', ') : parsed.message;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(msg);
+    }
+    const data = JSON.parse(res.responseText) as { id: string; publicUrl?: string; downloadUrl?: string };
+    onProgress(100);
+    return {
+      id: data.id,
+      publicUrl: data.publicUrl || data.downloadUrl || '',
+      sizeBytes: file.size,
+      contentType: mime,
+      sizeWarning,
+    };
+  }
 }
