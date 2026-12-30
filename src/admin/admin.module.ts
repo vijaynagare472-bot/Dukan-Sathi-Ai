@@ -114,6 +114,14 @@ export class UpsertBannerDto {
   fallbackImageUrl?: string;
 
   @IsOptional()
+  @IsEnum(['CONTAIN', 'COVER'])
+  fitMode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  showTextOverlay?: boolean;
+
+  @IsOptional()
   @IsEnum(['INTERNAL', 'URL', 'REMOTE_PAGE', 'NONE'])
   clickActionType?: string;
 
@@ -203,6 +211,10 @@ export class UpdateSliderConfigDto {
   @Min(80)
   @Max(320)
   heightDp?: number;
+
+  @IsOptional()
+  @IsEnum(['CONTAIN', 'COVER'])
+  defaultFitMode?: string;
 
   @IsOptional()
   @IsBoolean()
@@ -683,6 +695,8 @@ export class AdminService {
         mediaType: dto.mediaType ?? 'IMAGE',
         imageUrl: dto.imageUrl?.trim() || null,
         fallbackImageUrl: dto.fallbackImageUrl?.trim() || null,
+        fitMode: dto.fitMode ?? 'CONTAIN',
+        showTextOverlay: dto.showTextOverlay ?? false,
         clickActionType: dto.clickActionType ?? 'INTERNAL',
         ctaLabel: dto.ctaLabel,
         ctaTarget: dto.ctaTarget,
@@ -690,7 +704,7 @@ export class AdminService {
         targetRole: dto.targetRole ?? 'ALL',
         priority: dto.priority ?? 10,
         displayOrder: dto.displayOrder ?? 10,
-        aspectRatio: dto.aspectRatio ?? '16:5',
+        aspectRatio: dto.aspectRatio ?? '8:3',
         status,
         scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
         campaignId: dto.campaignId || null,
@@ -722,6 +736,8 @@ export class AdminService {
         mediaType: dto.mediaType ?? existing.mediaType,
         imageUrl: dto.imageUrl !== undefined ? (dto.imageUrl?.trim() || null) : existing.imageUrl,
         fallbackImageUrl: dto.fallbackImageUrl !== undefined ? (dto.fallbackImageUrl?.trim() || null) : existing.fallbackImageUrl,
+        fitMode: dto.fitMode ?? existing.fitMode,
+        showTextOverlay: dto.showTextOverlay ?? existing.showTextOverlay,
         clickActionType: dto.clickActionType ?? existing.clickActionType,
         ctaLabel: dto.ctaLabel,
         ctaTarget: dto.ctaTarget,
@@ -779,6 +795,8 @@ export class AdminService {
         mediaType: src.mediaType,
         imageUrl: src.imageUrl,
         fallbackImageUrl: src.fallbackImageUrl,
+        fitMode: src.fitMode,
+        showTextOverlay: src.showTextOverlay,
         clickActionType: src.clickActionType,
         ctaLabel: src.ctaLabel,
         ctaTarget: src.ctaTarget,

@@ -13,7 +13,6 @@ import {
   LifeBuoy,
   Lock,
   LogOut,
-  Megaphone,
   MessageSquare,
   Moon,
   Navigation,
@@ -46,7 +45,6 @@ import {
 import { DynamicIconsTab } from './components/DynamicIconsTab';
 import { BannerAndSliderTab } from './components/BannerAndSliderManager';
 import {
-  AdsAndCampaignsTab,
   MediaAnalyticsPanel,
   MediaLibraryEnhancedTab,
 } from './components/MarketingMediaAnalyticsTabs';
@@ -56,7 +54,6 @@ type Tab =
   | 'analytics'
   | 'ui-builder'
   | 'pages'
-  | 'ads'
   | 'banners'
   | 'icons'
   | 'themes'
@@ -91,8 +88,7 @@ const NAV_ITEMS: NavDef[] = [
   { id: 'navigation', label: 'Navigation Manager', group: 'App Studio', icon: <Navigation size={16} /> },
   { id: 'features', label: 'Feature Control Center', group: 'App Studio', icon: <Flag size={16} /> },
 
-  { id: 'ads', label: 'Ads, Placements & Campaigns', group: 'Growth & CMS', icon: <Megaphone size={16} /> },
-  { id: 'banners', label: 'Banners & Home Slider', group: 'Growth & CMS', icon: <Image size={16} /> },
+  { id: 'banners', label: 'Home Slider Banners', group: 'Growth & CMS', icon: <Image size={16} /> },
   { id: 'icons', label: 'Dynamic GIF Icons', group: 'Growth & CMS', icon: <Sparkles size={16} /> },
   { id: 'notifications', label: 'Notifications', group: 'Growth & CMS', icon: <Bell size={16} /> },
   { id: 'cms', label: 'Multi-Language CMS', group: 'Growth & CMS', icon: <FileText size={16} /> },
@@ -140,10 +136,6 @@ export function App() {
   const [revisions, setRevisions] = useState<Rec[]>([]);
   const [remoteConfig, setRemoteConfig] = useState<Rec>({});
   const [pages, setPages] = useState<Rec[]>([]);
-  const [ads, setAds] = useState<Rec[]>([]);
-  const [placements, setPlacements] = useState<Rec[]>([]);
-  const [campaigns, setCampaigns] = useState<Rec[]>([]);
-  const [masterAdEnabled, setMasterAdEnabled] = useState(true);
   const [sliderConfig, setSliderConfig] = useState<Rec>({});
   const [dynamicIcons, setDynamicIcons] = useState<Rec[]>([]);
   const [globalAnimatedIconsEnabled, setGlobalAnimatedIconsEnabled] = useState(true);
@@ -237,8 +229,6 @@ export function App() {
         hl,
         rc,
         pg,
-        ad,
-        pl,
         bn,
         th,
         ft,
@@ -259,8 +249,6 @@ export function App() {
         sec,
         bk,
         al,
-        cpList,
-        masSw,
         slCfg,
         dynIc,
       ] = await Promise.all([
@@ -269,8 +257,6 @@ export function App() {
         safe(apiFetch<Rec>('/admin/system-health', {}, tok), {}),
         safe(apiFetch<{ revisions: Rec[]; currentPublished?: Rec; defaultConfig?: Rec }>('/admin/remote-config', {}, tok), { revisions: [] }),
         safe(apiFetch<Rec[]>('/admin/pages', {}, tok), []),
-        safe(apiFetch<Rec[]>('/admin/ads', {}, tok), []),
-        safe(apiFetch<Rec[]>('/admin/ad-placements', {}, tok), []),
         safe(apiFetch<Rec[]>('/admin/banners', {}, tok), []),
         safe(apiFetch<Rec[]>('/admin/themes', {}, tok), []),
         safe(apiFetch<Rec[]>('/admin/features', {}, tok), []),
@@ -295,8 +281,6 @@ export function App() {
         safe(apiFetch<Rec>('/admin/security/summary', {}, tok), {}),
         safe(apiFetch<Rec>('/admin/backups/status', {}, tok), {}),
         safe(apiFetch<Rec[]>('/admin/audit-logs', {}, tok), []),
-        safe(apiFetch<Rec[]>('/admin/campaigns', {}, tok), []),
-        safe(apiFetch<{ enabled?: boolean }>('/admin/ads/master-switch', {}, tok), { enabled: true }),
         safe(apiFetch<Rec>('/admin/banners/slider-config', {}, tok), {}),
         safe(apiFetch<{ icons: Rec[]; globalAnimatedIconsEnabled?: boolean }>('/admin/icons', {}, tok), {
           icons: [],
@@ -310,13 +294,9 @@ export function App() {
       setRevisions(rc.revisions ?? []);
       setRemoteConfig((rc.currentPublished?.configJson ?? rc.revisions?.[0]?.configJson ?? rc.defaultConfig ?? {}) as Rec);
       setPages(pg);
-      setAds(ad);
-      setCampaigns(cpList);
-      setMasterAdEnabled(masSw.enabled !== false);
       setSliderConfig(slCfg);
       setDynamicIcons(dynIc.icons ?? []);
       setGlobalAnimatedIconsEnabled(dynIc.globalAnimatedIconsEnabled !== false);
-      setPlacements(pl);
       setBanners(bn);
       setThemes(th);
       setFeatures(ft);
@@ -419,8 +399,8 @@ export function App() {
     setRemoteConfig,
     themes,
     pages,
-    ads,
-    placements,
+    ads: [] as Rec[],
+    placements: [] as Rec[],
     banners,
     features,
     onReload: loadAll,
@@ -458,7 +438,6 @@ export function App() {
   const usersMetric = (analytics.users ?? {}) as Rec;
   const shopsMetric = (analytics.shops ?? {}) as Rec;
   const salesMetric = (analytics.sales ?? {}) as Rec;
-  const adsMetric = (analytics.ads ?? {}) as Rec;
   const bannersMetric = (analytics.banners ?? {}) as Rec;
   const syncMetric = (analytics.sync ?? {}) as Rec;
   const subBreakdown = Array.isArray(analytics.subscriptions) ? (analytics.subscriptions as Rec[]) : [];
@@ -558,9 +537,9 @@ export function App() {
                 <div className="stat-sub">Active Paid: {String(overview.activeSubscriptions ?? 0)}</div>
               </div>
               <div className="card">
-                <div className="stat-label">Ads Impressions / Clicks</div>
-                <div className="stat-value">{String(adsMetric.impressions ?? 0)} / {String(adsMetric.clicks ?? 0)}</div>
-                <div className="stat-sub">CTR: {String(adsMetric.ctrPercent ?? 0)}% • Banners: {String(bannersMetric.impressions ?? 0)} imp / {String(bannersMetric.clicks ?? 0)} clicks</div>
+                <div className="stat-label">Home Slider Impressions / Clicks</div>
+                <div className="stat-value">{String(bannersMetric.impressions ?? 0)} / {String(bannersMetric.clicks ?? 0)}</div>
+                <div className="stat-sub">CTR: {String(bannersMetric.ctrPercent ?? 0)}% • Active Slides: {String(banners.filter((b) => Boolean(b.isActive)).length)}</div>
               </div>
               <div className="card">
                 <div className="stat-label">Backend Health & Sync</div>
@@ -593,19 +572,19 @@ export function App() {
               </div>
 
               <div className="panel">
-                <h3 className="section-title"><Activity size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Recent Ad Campaigns Performance</h3>
+                <h3 className="section-title"><Activity size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Home Sliding Banners Performance</h3>
                 <table>
-                  <thead><tr><th>Campaign</th><th>Status</th><th>Impressions</th><th>Clicks</th></tr></thead>
+                  <thead><tr><th>Banner</th><th>Status</th><th>Impressions</th><th>Clicks</th></tr></thead>
                   <tbody>
-                    {ads.length === 0 ? (
-                      <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Create campaigns in Ads & Placements to track CTR.</td></tr>
+                    {banners.length === 0 ? (
+                      <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Add slides in Home Slider Banners to track CTR.</td></tr>
                     ) : (
-                      ads.slice(0, 6).map((a) => (
-                        <tr key={String(a.id)}>
-                          <td>{String(a.title)}</td>
-                          <td><span className="badge">{String(a.status)}</span></td>
-                          <td>{String(a.impressions ?? 0)}</td>
-                          <td>{String(a.clicks ?? 0)}</td>
+                      banners.slice(0, 6).map((b) => (
+                        <tr key={String(b.id)}>
+                          <td>{String(b.title)}</td>
+                          <td><span className={`badge ${b.isActive ? '' : 'off'}`}>{b.isActive ? 'ACTIVE' : 'PAUSED'}</span></td>
+                          <td>{String(b.impressions ?? 0)}</td>
+                          <td>{String(b.clicks ?? 0)}</td>
                         </tr>
                       ))
                     )}
@@ -640,7 +619,6 @@ export function App() {
                   <button className="btn ghost sm" onClick={() => void downloadCsv('sales', session.accessToken)}>Export Sales & GST CSV</button>
                   <button className="btn ghost sm" onClick={() => void downloadCsv('users', session.accessToken)}>Export Users CSV</button>
                   <button className="btn ghost sm" onClick={() => void downloadCsv('businesses', session.accessToken)}>Export Shops CSV</button>
-                  <button className="btn ghost sm" onClick={() => void downloadCsv('ads', session.accessToken)}>Export Ads A/B CSV</button>
                   <button className="btn ghost sm" onClick={() => void downloadCsv('banners', session.accessToken)}>Export Banners CSV</button>
                   <button className="btn ghost sm" onClick={() => void downloadCsv('audit-logs', session.accessToken)}>Export Audit Logs CSV</button>
                 </div>
@@ -755,25 +733,10 @@ export function App() {
 
         {tab === 'ui-builder' && <UiControlCenterTab {...studioProps} />}
         {tab === 'pages' && <PageBuilderTab {...studioProps} />}
-        {tab === 'ads' && (
-          <AdsAndCampaignsTab
-            token={session.accessToken}
-            ads={ads}
-            placements={placements}
-            campaigns={campaigns}
-            masterAdEnabled={masterAdEnabled}
-            themes={themes}
-            remoteConfig={remoteConfig}
-            onReload={loadAll}
-            onToast={showToast}
-            onConfirm={askConfirm}
-          />
-        )}
         {tab === 'banners' && (
           <BannerAndSliderTab
             token={session.accessToken}
             banners={banners}
-            campaigns={campaigns}
             sliderConfig={sliderConfig}
             onReload={loadAll}
             onToast={showToast}

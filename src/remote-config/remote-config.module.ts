@@ -88,8 +88,18 @@ export const DEFAULT_SLIDER_CONFIG = {
   autoPlay: true,
   slideDurationMs: 4000,
   transitionAnimation: 'slide', // slide | fade | zoom
-  aspectRatio: '16:5', // 16:5 | 16:9 | 3:1 | 21:9 | 1:1
-  heightDp: 124,
+  aspectRatio: '8:3', // Derived from actual Home Slider (321.2dp wide / 120dp tall ≈ 2.67:1 = 8:3)
+  recommendedWidthPx: 960, // Actual design/export pixel width at 3x (scales responsively on all Android screens)
+  recommendedHeightPx: 360, // Actual design/export pixel height at 3x
+  heightDp: 120,
+  viewportFraction: 0.92,
+  horizontalMarginDp: 5,
+  borderRadiusDp: 22,
+  defaultFitMode: 'CONTAIN', // CONTAIN = show complete banner without cropping; COVER = fill with controlled crop
+  supportedFormats: ['JPG', 'JPEG', 'PNG', 'WEBP', 'GIF', 'MP4'],
+  maxFileSizeMb: 5,
+  maxGifDimension: '960x360',
+  maxVideoSizeMb: 15,
   manualSwipe: true,
 };
 

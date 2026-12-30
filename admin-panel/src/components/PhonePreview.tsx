@@ -94,17 +94,31 @@ export function PhonePreview({ themeTokens, remoteConfig, banners = [], activePa
           </div>
         ) : null}
 
-        {adSample ? (
-          <div style={{ background: 'linear-gradient(135deg,#B45309,#F59E0B)', color: '#fff', borderRadius: radius, padding: 12 }}>
-            <div style={{ fontSize: 10, fontWeight: 800, opacity: 0.9 }}>AD PREVIEW</div>
-            <div style={{ fontWeight: 800, fontSize: 14 }}>{String(adSample.title ?? 'Campaign')}</div>
-            <div style={{ fontSize: 11.5, opacity: 0.92 }}>{String(adSample.description ?? '')}</div>
-          </div>
-        ) : banners.length > 0 ? (
-          <div style={{ background: 'linear-gradient(135deg,#1D4ED8,#3B82F6)', color: '#fff', borderRadius: radius, padding: 12 }}>
-            <div style={{ fontSize: 10, fontWeight: 700 }}>{String(banners[0].type ?? 'PROMO')}</div>
-            <div style={{ fontWeight: 800, fontSize: 14 }}>{String(banners[0].title ?? '')}</div>
-            <div style={{ fontSize: 11.5, opacity: 0.9 }}>{String(banners[0].body ?? '')}</div>
+        {banners.length > 0 ? (
+          <div
+            style={{
+              background: 'linear-gradient(135deg,#0F766E,#14B8A6)',
+              color: '#fff',
+              borderRadius: 22,
+              overflow: 'hidden',
+              aspectRatio: '2.6667',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            {banners[0].imageUrl ? (
+              <img
+                src={String(banners[0].imageUrl)}
+                alt={String(banners[0].title ?? '')}
+                style={{ width: '100%', height: '100%', objectFit: String(banners[0].fitMode ?? 'CONTAIN') === 'COVER' ? 'cover' : 'contain' }}
+              />
+            ) : (
+              <div style={{ padding: 12 }}>
+                <div style={{ fontSize: 10, fontWeight: 700 }}>{String(banners[0].type ?? 'PROMO')}</div>
+                <div style={{ fontWeight: 800, fontSize: 14 }}>{String(banners[0].title ?? '')}</div>
+                <div style={{ fontSize: 11.5, opacity: 0.9 }}>{String(banners[0].body ?? '')}</div>
+              </div>
+            )}
           </div>
         ) : null}
 

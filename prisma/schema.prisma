@@ -1029,6 +1029,8 @@ model NotificationBanner {
   mediaType        String    @default("IMAGE") // IMAGE | GIF | WEBP | MP4
   imageUrl         String?
   fallbackImageUrl String?
+  fitMode          String    @default("CONTAIN") // CONTAIN | COVER
+  showTextOverlay  Boolean   @default(false)
   clickActionType  String    @default("INTERNAL") // INTERNAL | URL | REMOTE_PAGE | NONE
   ctaLabel         String?
   ctaTarget        String?

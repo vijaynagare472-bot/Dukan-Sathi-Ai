@@ -1865,6 +1865,8 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
         body: 'Slide 1 body',
         placement: 'HOME_CAROUSEL',
         mediaType: 'MP4',
+        fitMode: 'CONTAIN',
+        showTextOverlay: false,
         imageUrl: prodMp4Url,
         ctaTarget: '/products',
         campaignId: camp.body.id,
@@ -1897,8 +1899,14 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .expect(200);
     expect(pubBundle.body.sliderConfig.slideDurationMs).toBe(3500);
     expect(pubBundle.body.sliderConfig.transitionAnimation).toBe('fade');
+    expect(pubBundle.body.sliderConfig.recommendedWidthPx).toBe(960);
+    expect(pubBundle.body.sliderConfig.recommendedHeightPx).toBe(360);
+    expect(pubBundle.body.sliderConfig.aspectRatio).toBe('8:3');
     expect(pubBundle.body.dynamicIcons.some((ic: { iconKey: string; mediaType: string }) => ic.iconKey === 'tile_new_bill' && ic.mediaType === 'GIF')).toBe(true);
-    expect(pubBundle.body.banners.some((b: { id: string }) => b.id === ban1.body.id)).toBe(true);
+    const fetchedBan = pubBundle.body.banners.find((b: { id: string }) => b.id === ban1.body.id);
+    expect(fetchedBan).toBeDefined();
+    expect(fetchedBan.fitMode).toBe('CONTAIN');
+    expect(fetchedBan.showTextOverlay).toBe(false);
 
     // 6. Master Ad Switch toggles global ads visibility without deleting placement
     const adRec = await request(app.getHttpServer())
