@@ -1973,5 +1973,29 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
       .delete(`/api/v1/admin/media/${gifUp.body.id}`)
       .set('Authorization', `Bearer ${adminTok}`)
       .expect(200);
+
+    // 9. Creating a new custom future icon slot assigns full 56x56 slot defaults & rejects duplicates
+    const newIconRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/icons')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        iconKey: 'tile_future_gst',
+        label: 'Home Tile: Future GST Filing',
+        groupName: 'QUICK_ACTION',
+        defaultIconName: 'auto_awesome',
+      })
+      .expect(201);
+    expect(newIconRes.body.widthDp).toBe(56);
+    expect(newIconRes.body.heightDp).toBe(56);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/icons')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        iconKey: 'tile_future_gst',
+        label: 'Duplicate Slot',
+        groupName: 'QUICK_ACTION',
+      })
+      .expect(409);
   });
 });

@@ -31,6 +31,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   MinLength,
@@ -457,6 +458,39 @@ export class UpsertDynamicIconDto {
   @IsOptional()
   @IsString()
   note?: string;
+}
+
+export class CreateDynamicIconDto {
+  @IsString()
+  @Matches(/^[a-z][a-z0-9_]{2,60}$/, { message: 'iconKey must be lowercase alphanumeric/underscore (3-61 chars).' })
+  iconKey: string;
+
+  @IsString()
+  @MinLength(2)
+  label: string;
+
+  @IsEnum(['BOTTOM_NAV', 'QUICK_ACTION', 'HEADER', 'MORE_MODULE'])
+  groupName: string;
+
+  @IsOptional()
+  @IsString()
+  defaultIconName?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(20)
+  @Max(96)
+  widthDp?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(20)
+  @Max(96)
+  heightDp?: number;
+
+  @IsOptional()
+  @IsEnum(['CONTAIN', 'COVER', 'CIRCLE'])
+  displayMode?: string;
 }
 
 export class ToggleGlobalIconAnimDto {
@@ -1595,6 +1629,37 @@ export class AdminControlService {
       globalAnimatedIconsEnabled: cfg.globalAnimatedIconsEnabled !== false,
       icons,
     };
+  }
+
+  async createDynamicIcon(actorId: string, dto: CreateDynamicIconDto) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const key = dto.iconKey.trim().toLowerCase();
+    const existing = await this.prisma.dynamicIconConfig.findUnique({ where: { iconKey: key } });
+    if (existing) throw new ConflictException(`Icon slot already exists: ${key}`);
+    const defaultDp =
+      dto.groupName === 'QUICK_ACTION' ? 56 : dto.groupName === 'MORE_MODULE' ? 40 : dto.groupName === 'HEADER' ? 32 : 28;
+    const created = await this.prisma.dynamicIconConfig.create({
+      data: {
+        iconKey: key,
+        label: dto.label.trim(),
+        groupName: dto.groupName,
+        defaultIconName: (dto.defaultIconName ?? 'auto_awesome').trim(),
+        mediaType: 'DEFAULT',
+        mediaUrl: '',
+        widthDp: dto.widthDp ?? defaultDp,
+        heightDp: dto.heightDp ?? defaultDp,
+        displayMode: dto.displayMode ?? 'CONTAIN',
+        animationEnabled: true,
+        isActive: true,
+      },
+    });
+    await this.logAction(actorId, 'CREATE_DYNAMIC_ICON', 'DynamicIconConfig', key, null, {
+      groupName: created.groupName,
+      widthDp: created.widthDp,
+      heightDp: created.heightDp,
+    });
+    this.remoteConfig.invalidateCache();
+    return created;
   }
 
   async upsertDynamicIcon(actorId: string, iconKey: string, dto: UpsertDynamicIconDto) {
@@ -2935,6 +3000,11 @@ export class AdminControlController {
   @Get('icons')
   dynamicIcons() {
     return this.svc.listDynamicIcons();
+  }
+
+  @Post('icons')
+  createDynamicIcon(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateDynamicIconDto) {
+    return this.svc.createDynamicIcon(actor.userId, dto);
   }
 
   @Post('icons/global-animation')

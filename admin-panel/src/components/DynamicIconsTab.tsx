@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { History, RotateCcw, Sparkles, Upload } from 'lucide-react';
+import { History, Plus, RotateCcw, Scissors, Sparkles, Upload } from 'lucide-react';
 import { apiFetch, uploadAdminMediaFile } from '../api';
+import { AdjustedIconResult, IconAnalysis, analyzeIconFile, defaultDpForGroup } from '../utils/iconResizer';
+import { IconResizerModal } from './IconResizerModal';
 import { Rec } from './StudioTabs';
 
 interface DynamicIconsTabProps {
@@ -27,12 +29,29 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
     [icons, selectedKey],
   );
 
-  const [widthDp, setWidthDp] = useState('32');
-  const [heightDp, setHeightDp] = useState('32');
+  const [widthDp, setWidthDp] = useState('56');
+  const [heightDp, setHeightDp] = useState('56');
   const [animationSpeed, setAnimationSpeed] = useState('1.0');
   const [displayMode, setDisplayMode] = useState('CONTAIN');
   const [animationEnabled, setAnimationEnabled] = useState(true);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
+
+  // Smart Auto-Trim & Square Resizer state for icons
+  const [pendingResizer, setPendingResizer] = useState<{
+    iconKey: string;
+    label: string;
+    groupName: string;
+    file: File;
+    analysis: IconAnalysis;
+  } | null>(null);
+
+  // Add New Custom Icon Slot state (for future app options/buttons/pages)
+  const [addSlotOpen, setAddSlotOpen] = useState(false);
+  const [newKey, setNewKey] = useState('');
+  const [newLabel, setNewLabel] = useState('');
+  const [newGroup, setNewGroup] = useState<'QUICK_ACTION' | 'MORE_MODULE' | 'HEADER' | 'BOTTOM_NAV'>('QUICK_ACTION');
+  const [newFallbackIcon, setNewFallbackIcon] = useState('auto_awesome');
+  const [creatingSlot, setCreatingSlot] = useState(false);
 
   const filteredIcons = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -48,27 +67,61 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
   }, [icons, search, groupFilter]);
 
   const selectForEdit = (ic: Rec) => {
+    const grp = String(ic.groupName ?? 'QUICK_ACTION');
+    const slotDp = defaultDpForGroup(grp);
     setSelectedKey(String(ic.iconKey));
-    setWidthDp(String(ic.widthDp ?? 32));
-    setHeightDp(String(ic.heightDp ?? 32));
+    setWidthDp(String(Math.max(slotDp, Number(ic.widthDp ?? slotDp))));
+    setHeightDp(String(Math.max(slotDp, Number(ic.heightDp ?? slotDp))));
     setAnimationSpeed(String(ic.animationSpeed ?? 1.0));
     setDisplayMode(String(ic.displayMode ?? 'CONTAIN'));
     setAnimationEnabled(ic.animationEnabled !== false);
     setMediaUrlInput(String(ic.mediaUrl ?? ''));
   };
 
-  const handleUploadIcon = async (iconKey: string, file: File) => {
-    const mime = (file.type || '').toLowerCase();
-    const ext = file.name.toLowerCase();
-    if (!['image/png', 'image/webp', 'image/gif'].includes(mime) && !/\.(png|webp|gif)$/.test(ext)) {
-      onToast('Icons support PNG, Animated WebP, or Animated GIF only.');
+  const openIconResizerForFile = async (ic: Rec, file: File) => {
+    const iconKey = String(ic.iconKey);
+    const groupName = String(ic.groupName ?? 'QUICK_ACTION');
+    const analysis = await analyzeIconFile(file, groupName);
+    if (!analysis.valid) {
+      onToast(analysis.error || 'Unsupported icon file.');
       return;
     }
-    setUploadingKey(iconKey);
-    setUploadPct(0);
+    setPendingResizer({
+      iconKey,
+      label: String(ic.label ?? iconKey),
+      groupName,
+      file,
+      analysis,
+    });
+  };
+
+  const smartFixExistingIcon = async (ic: Rec) => {
+    const url = String(ic.mediaUrl ?? '').trim();
+    if (!url) return;
+    const key = String(ic.iconKey);
+    setUploadingKey(key);
     try {
-      const uploaded = await uploadAdminMediaFile(file, 'ICON', token, setUploadPct, ['dynamic-icon', iconKey]);
-      const mediaType = uploaded.contentType === 'image/gif' ? 'GIF' : uploaded.contentType === 'image/webp' ? 'WEBP' : 'PNG';
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`Could not fetch current icon (${resp.status})`);
+      const blob = await resp.blob();
+      const ext = blob.type.includes('gif') ? 'gif' : blob.type.includes('webp') ? 'webp' : 'png';
+      const file = new File([blob], `${key}.${ext}`, { type: blob.type || `image/${ext}` });
+      await openIconResizerForFile(ic, file);
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const confirmUploadIcon = async (res: AdjustedIconResult) => {
+    if (!pendingResizer) return;
+    const { iconKey, file, analysis } = pendingResizer;
+    const dp = res.recommendedDp;
+    setUploadingKey(iconKey);
+    setUploadPct(5);
+    try {
+      const uploaded = await uploadAdminMediaFile(res.file, 'ICON', token, setUploadPct, ['dynamic-icon', iconKey]);
       await apiFetch(
         `/admin/icons/${iconKey}`,
         {
@@ -76,29 +129,74 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
           body: JSON.stringify({
             assetId: uploaded.id,
             mediaUrl: uploaded.publicUrl,
-            mediaType,
+            mediaType: res.mediaType,
+            widthDp: dp,
+            heightDp: dp,
+            displayMode: res.displayMode,
             sizeBytes: uploaded.sizeBytes,
             animationEnabled: true,
             isActive: true,
-            note: `Uploaded ${file.name} (${Math.round(uploaded.sizeBytes / 1024)} KB)`,
+            note: `Smart-fit ${res.widthPx}×${res.heightPx} (${Math.round(uploaded.sizeBytes / 1024)} KB) from ${file.name}`,
           }),
         },
         token,
       );
+      URL.revokeObjectURL(analysis.objectUrl);
+      if (res.previewUrl !== analysis.objectUrl) URL.revokeObjectURL(res.previewUrl);
+      setPendingResizer(null);
       await onReload();
-      if (uploaded.sizeWarning) {
-        onToast(`Icon updated! Warning: ${uploaded.sizeWarning}`);
-      } else {
-        onToast(`Updated dynamic icon "${iconKey}"!`);
-      }
       if (selectedKey === iconKey) {
         setMediaUrlInput(uploaded.publicUrl);
+        setWidthDp(String(dp));
+        setHeightDp(String(dp));
+        setDisplayMode(res.displayMode);
       }
-    } catch (err) {
-      onToast((err as Error).message);
+      if (uploaded.sizeWarning) {
+        onToast(`Icon updated (${res.widthPx}×${res.heightPx}px)! Warning: ${uploaded.sizeWarning}`);
+      } else {
+        onToast(`Updated "${iconKey}" at full ${dp}×${dp} dp (${res.widthPx}×${res.heightPx}px)!`);
+      }
     } finally {
       setUploadingKey(null);
       setUploadPct(0);
+    }
+  };
+
+  const createCustomIconSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanKey = newKey.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    if (cleanKey.length < 3 || !newLabel.trim()) {
+      onToast('Enter a valid key (min 3 chars) and label.');
+      return;
+    }
+    setCreatingSlot(true);
+    try {
+      const dp = defaultDpForGroup(newGroup);
+      await apiFetch(
+        '/admin/icons',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            iconKey: cleanKey,
+            label: newLabel.trim(),
+            groupName: newGroup,
+            defaultIconName: newFallbackIcon.trim() || 'auto_awesome',
+            widthDp: dp,
+            heightDp: dp,
+            displayMode: 'CONTAIN',
+          }),
+        },
+        token,
+      );
+      setAddSlotOpen(false);
+      setNewKey('');
+      setNewLabel('');
+      await onReload();
+      onToast(`Created new icon slot "${cleanKey}" (${dp}×${dp} dp). Upload your PNG/GIF now!`);
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setCreatingSlot(false);
     }
   };
 
@@ -158,11 +256,13 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
               Dynamic GIF Icon Manager ({icons.length} App Feature Slots)
             </h3>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              Replace navigation, Home tile & module icons with PNG, Animated WebP, or Animated GIFs live without APK rebuild.
-              Recommended GIF size &le; 250 KB. Functional controls (Back/Close/Save) stay native.
+              Recommended size: <strong>128×128 px (1:1 Square, PNG/GIF/WebP &le; 250 KB)</strong>. Smart Auto-Trim crops blank margins & scales every uploaded icon to full slot size (Tiles <strong>56×56 dp</strong>, More Rows <strong>40×40 dp</strong>, Header <strong>32×32 dp</strong>, Bottom Nav <strong>28×28 dp</strong>).
             </div>
           </div>
-          <div className="row">
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn ghost" onClick={() => setAddSlotOpen(true)}>
+              <Plus size={14} /> Add Icon Slot
+            </button>
             <button
               className={`btn ${globalAnimatedIconsEnabled ? 'danger' : ''}`}
               onClick={async () => {
@@ -223,9 +323,9 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                       <td>
                         <div
                           style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: ic.displayMode === 'CIRCLE' ? '50%' : 12,
+                            width: 56,
+                            height: 56,
+                            borderRadius: ic.displayMode === 'CIRCLE' ? '50%' : 14,
                             background: 'var(--surface-2)',
                             border: '1px solid var(--border)',
                             display: 'flex',
@@ -239,8 +339,8 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                               src={url}
                               alt={key}
                               style={{
-                                width: Math.min(40, Number(ic.widthDp ?? 30)),
-                                height: Math.min(40, Number(ic.heightDp ?? 30)),
+                                width: '100%',
+                                height: '100%',
                                 objectFit: ic.displayMode === 'COVER' ? 'cover' : 'contain',
                                 filter: animOn ? undefined : 'grayscale(0.15)',
                               }}
@@ -302,15 +402,25 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                           <input
                             type="file"
                             hidden
-                            accept=".png,.webp,.gif,image/png,image/webp,image/gif"
+                            accept=".png,.webp,.gif,.jpg,.jpeg,image/png,image/webp,image/gif,image/jpeg"
                             disabled={uploadingKey === key}
                             onChange={(e) => {
                               const f = e.target.files?.[0];
-                              if (f) void handleUploadIcon(key, f);
+                              if (f) void openIconResizerForFile(ic, f);
                               e.target.value = '';
                             }}
                           />
                         </label>
+                        {url && type !== 'DEFAULT' && (
+                          <button
+                            className="btn ghost sm"
+                            disabled={uploadingKey === key}
+                            onClick={() => void smartFixExistingIcon(ic)}
+                            title="Auto-trim blank margins & resize existing icon to 1:1 128×128"
+                          >
+                            <Scissors size={13} /> Fix 1:1
+                          </button>
+                        )}
                         <button className="btn ghost sm" onClick={() => selectForEdit(ic)}>Customize</button>
                         <button className="btn ghost sm" onClick={() => void openHistory(key)} title="History">
                           <History size={13} />
@@ -426,6 +536,73 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
           </div>
         )}
       </div>
+
+      {pendingResizer && (
+        <IconResizerModal
+          iconKey={pendingResizer.iconKey}
+          iconLabel={pendingResizer.label}
+          groupName={pendingResizer.groupName}
+          file={pendingResizer.file}
+          analysis={pendingResizer.analysis}
+          onCancel={() => {
+            URL.revokeObjectURL(pendingResizer.analysis.objectUrl);
+            setPendingResizer(null);
+          }}
+          onConfirmUpload={confirmUploadIcon}
+        />
+      )}
+
+      {addSlotOpen && (
+        <div className="modal-backdrop" onClick={() => setAddSlotOpen(false)}>
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Add New Feature Icon Slot</h3>
+              <button className="btn ghost sm" type="button" onClick={() => setAddSlotOpen(false)}>Close</button>
+            </div>
+            <form onSubmit={createCustomIconSlot} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field">
+                <span>Icon Key * (e.g. tile_gst_filing or page_festive_offer)</span>
+                <input
+                  required
+                  value={newKey}
+                  onChange={(e) => setNewKey(e.target.value)}
+                  placeholder="tile_my_new_option"
+                />
+              </label>
+              <label className="field">
+                <span>Display Label *</span>
+                <input
+                  required
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  placeholder="Home Tile: New Feature"
+                />
+              </label>
+              <div className="row">
+                <label className="field" style={{ flex: 1 }}>
+                  <span>Placement Group</span>
+                  <select value={newGroup} onChange={(e) => setNewGroup(e.target.value as typeof newGroup)}>
+                    <option value="QUICK_ACTION">Home Quick Action (56×56 dp)</option>
+                    <option value="MORE_MODULE">More & Settings Row (40×40 dp)</option>
+                    <option value="HEADER">Header Action (32×32 dp)</option>
+                    <option value="BOTTOM_NAV">Bottom Navigation (28×28 dp)</option>
+                  </select>
+                </label>
+                <label className="field" style={{ flex: 1 }}>
+                  <span>Fallback Material Name</span>
+                  <input value={newFallbackIcon} onChange={(e) => setNewFallbackIcon(e.target.value)} />
+                </label>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+                <button className="btn ghost" type="button" onClick={() => setAddSlotOpen(false)}>Cancel</button>
+                <button className="btn" type="submit" disabled={creatingSlot}>
+                  {creatingSlot ? 'Creating...' : 'Create Icon Slot'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {historyKey && (
         <div className="modal-backdrop" onClick={() => setHistoryKey(null)}>

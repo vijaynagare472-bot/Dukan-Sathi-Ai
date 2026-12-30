@@ -103,38 +103,51 @@ export const DEFAULT_SLIDER_CONFIG = {
   manualSwipe: true,
 };
 
+export const DEFAULT_ICON_SPEC = {
+  recommendedSizePx: 128,
+  aspectRatio: '1:1',
+  supportedFormats: ['PNG', 'GIF', 'WEBP', 'JPG'],
+  maxGifKb: 250,
+  slotSizesDp: {
+    QUICK_ACTION: 56,
+    MORE_MODULE: 40,
+    HEADER: 32,
+    BOTTOM_NAV: 28,
+  },
+};
+
 export const DEFAULT_DYNAMIC_ICONS = [
   // Bottom navigation tabs
-  { iconKey: 'nav_home', label: 'Bottom Nav: Home', groupName: 'BOTTOM_NAV', defaultIconName: 'home', widthDp: 24, heightDp: 24 },
-  { iconKey: 'nav_khata', label: 'Bottom Nav: Khata', groupName: 'BOTTOM_NAV', defaultIconName: 'menu_book', widthDp: 24, heightDp: 24 },
-  { iconKey: 'nav_stock', label: 'Bottom Nav: Stock', groupName: 'BOTTOM_NAV', defaultIconName: 'inventory_2', widthDp: 24, heightDp: 24 },
-  { iconKey: 'nav_more', label: 'Bottom Nav: More', groupName: 'BOTTOM_NAV', defaultIconName: 'grid_view', widthDp: 24, heightDp: 24 },
+  { iconKey: 'nav_home', label: 'Bottom Nav: Home', groupName: 'BOTTOM_NAV', defaultIconName: 'home', widthDp: 28, heightDp: 28 },
+  { iconKey: 'nav_khata', label: 'Bottom Nav: Khata', groupName: 'BOTTOM_NAV', defaultIconName: 'menu_book', widthDp: 28, heightDp: 28 },
+  { iconKey: 'nav_stock', label: 'Bottom Nav: Stock', groupName: 'BOTTOM_NAV', defaultIconName: 'inventory_2', widthDp: 28, heightDp: 28 },
+  { iconKey: 'nav_more', label: 'Bottom Nav: More', groupName: 'BOTTOM_NAV', defaultIconName: 'grid_view', widthDp: 28, heightDp: 28 },
   // Home quick action tiles
-  { iconKey: 'tile_new_bill', label: 'Home Tile: New Bill', groupName: 'QUICK_ACTION', defaultIconName: 'receipt_long', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_khata', label: 'Home Tile: Udhar Khata', groupName: 'QUICK_ACTION', defaultIconName: 'menu_book', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_expenses', label: 'Home Tile: Expenses', groupName: 'QUICK_ACTION', defaultIconName: 'payments', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_sales', label: 'Home Tile: Bill History', groupName: 'QUICK_ACTION', defaultIconName: 'history', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_staff', label: 'Home Tile: Staff', groupName: 'QUICK_ACTION', defaultIconName: 'badge', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_suppliers', label: 'Home Tile: Suppliers', groupName: 'QUICK_ACTION', defaultIconName: 'local_shipping', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_reports', label: 'Home Tile: Reports', groupName: 'QUICK_ACTION', defaultIconName: 'bar_chart', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_cash_drawer', label: 'Home Tile: Cash Notes', groupName: 'QUICK_ACTION', defaultIconName: 'payments_outlined', widthDp: 34, heightDp: 34 },
-  { iconKey: 'tile_profile', label: 'Home Tile: My Profile', groupName: 'QUICK_ACTION', defaultIconName: 'person', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_new_bill', label: 'Home Tile: New Bill', groupName: 'QUICK_ACTION', defaultIconName: 'receipt_long', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_khata', label: 'Home Tile: Udhar Khata', groupName: 'QUICK_ACTION', defaultIconName: 'menu_book', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_expenses', label: 'Home Tile: Expenses', groupName: 'QUICK_ACTION', defaultIconName: 'payments', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_sales', label: 'Home Tile: Bill History', groupName: 'QUICK_ACTION', defaultIconName: 'history', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_staff', label: 'Home Tile: Staff', groupName: 'QUICK_ACTION', defaultIconName: 'badge', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_suppliers', label: 'Home Tile: Suppliers', groupName: 'QUICK_ACTION', defaultIconName: 'local_shipping', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_reports', label: 'Home Tile: Reports', groupName: 'QUICK_ACTION', defaultIconName: 'bar_chart', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_cash_drawer', label: 'Home Tile: Cash Notes', groupName: 'QUICK_ACTION', defaultIconName: 'payments_outlined', widthDp: 56, heightDp: 56 },
+  { iconKey: 'tile_profile', label: 'Home Tile: My Profile', groupName: 'QUICK_ACTION', defaultIconName: 'person', widthDp: 56, heightDp: 56 },
   // Home header icon
-  { iconKey: 'hdr_notifications', label: 'Home Header: Notifications', groupName: 'HEADER', defaultIconName: 'notifications_none', widthDp: 26, heightDp: 26 },
+  { iconKey: 'hdr_notifications', label: 'Home Header: Notifications', groupName: 'HEADER', defaultIconName: 'notifications_none', widthDp: 32, heightDp: 32 },
   // More & Settings module rows
-  { iconKey: 'feat_bill_look', label: 'More: Bill Look & Logo', groupName: 'MORE_MODULE', defaultIconName: 'receipt_long', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_app_lock', label: 'More: App Lock PIN', groupName: 'MORE_MODULE', defaultIconName: 'lock', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_app_reset', label: 'More: App Reset', groupName: 'MORE_MODULE', defaultIconName: 'restart_alt', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_cash_drawer', label: 'More: Cash Notes & Drawer', groupName: 'MORE_MODULE', defaultIconName: 'payments_outlined', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_item_photos', label: 'More: Item Photos', groupName: 'MORE_MODULE', defaultIconName: 'add_a_photo', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_sales', label: 'More: Bill History', groupName: 'MORE_MODULE', defaultIconName: 'history', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_expenses', label: 'More: Expenses', groupName: 'MORE_MODULE', defaultIconName: 'payments', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_staff', label: 'More: Staff Management', groupName: 'MORE_MODULE', defaultIconName: 'badge', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_purchases', label: 'More: Suppliers & Purchases', groupName: 'MORE_MODULE', defaultIconName: 'local_shipping', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_reports', label: 'More: Profit & GST Reports', groupName: 'MORE_MODULE', defaultIconName: 'bar_chart', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_subscription', label: 'More: Subscription & Plans', groupName: 'MORE_MODULE', defaultIconName: 'workspace_premium', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_support', label: 'More: Support & Help', groupName: 'MORE_MODULE', defaultIconName: 'support_agent', widthDp: 26, heightDp: 26 },
-  { iconKey: 'feat_notifications', label: 'More: Notifications Inbox', groupName: 'MORE_MODULE', defaultIconName: 'notifications', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_bill_look', label: 'More: Bill Look & Logo', groupName: 'MORE_MODULE', defaultIconName: 'receipt_long', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_app_lock', label: 'More: App Lock PIN', groupName: 'MORE_MODULE', defaultIconName: 'lock', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_app_reset', label: 'More: App Reset', groupName: 'MORE_MODULE', defaultIconName: 'restart_alt', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_cash_drawer', label: 'More: Cash Notes & Drawer', groupName: 'MORE_MODULE', defaultIconName: 'payments_outlined', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_item_photos', label: 'More: Item Photos', groupName: 'MORE_MODULE', defaultIconName: 'add_a_photo', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_sales', label: 'More: Bill History', groupName: 'MORE_MODULE', defaultIconName: 'history', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_expenses', label: 'More: Expenses', groupName: 'MORE_MODULE', defaultIconName: 'payments', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_staff', label: 'More: Staff Management', groupName: 'MORE_MODULE', defaultIconName: 'badge', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_purchases', label: 'More: Suppliers & Purchases', groupName: 'MORE_MODULE', defaultIconName: 'local_shipping', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_reports', label: 'More: Profit & GST Reports', groupName: 'MORE_MODULE', defaultIconName: 'bar_chart', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_subscription', label: 'More: Subscription & Plans', groupName: 'MORE_MODULE', defaultIconName: 'workspace_premium', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_support', label: 'More: Support & Help', groupName: 'MORE_MODULE', defaultIconName: 'support_agent', widthDp: 40, heightDp: 40 },
+  { iconKey: 'feat_notifications', label: 'More: Notifications Inbox', groupName: 'MORE_MODULE', defaultIconName: 'notifications', widthDp: 40, heightDp: 40 },
 ] as const;
 
 export const DEFAULT_REMOTE_CONFIG = {
