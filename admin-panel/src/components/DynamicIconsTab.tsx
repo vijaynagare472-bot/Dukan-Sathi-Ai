@@ -70,8 +70,8 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
     const grp = String(ic.groupName ?? 'QUICK_ACTION');
     const slotDp = defaultDpForGroup(grp);
     setSelectedKey(String(ic.iconKey));
-    setWidthDp(String(Math.max(slotDp, Number(ic.widthDp ?? slotDp))));
-    setHeightDp(String(Math.max(slotDp, Number(ic.heightDp ?? slotDp))));
+    setWidthDp(String(Number(ic.widthDp ?? slotDp)));
+    setHeightDp(String(Number(ic.heightDp ?? slotDp)));
     setAnimationSpeed(String(ic.animationSpeed ?? 1.0));
     setDisplayMode(String(ic.displayMode ?? 'CONTAIN'));
     setAnimationEnabled(ic.animationEnabled !== false);
@@ -447,7 +447,13 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
           </div>
         </div>
 
-        {selectedIcon && (
+        {selectedIcon && (() => {
+          const grp = String(selectedIcon.groupName ?? 'QUICK_ACTION');
+          const boxMaxDp = grp === 'QUICK_ACTION' ? 60 : grp === 'MORE_MODULE' ? 44 : grp === 'HEADER' ? 34 : 28;
+          const clampedW = Math.max(16, Math.min(boxMaxDp, Number(widthDp || boxMaxDp)));
+          const clampedH = Math.max(16, Math.min(boxMaxDp, Number(heightDp || boxMaxDp)));
+          const shortTitle = String(selectedIcon.label ?? selectedKey).split(':').pop()?.trim() || 'Option';
+          return (
           <div className="panel" style={{ alignSelf: 'start' }}>
             <h3 className="section-title">Customize: {String(selectedIcon.label)}</h3>
             <div
@@ -461,36 +467,61 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                 marginBottom: 14,
               }}
             >
+              {/* Fixed outer tile/slot frame matching Android layout 1:1 — box stays fixed, inner icon resizes safely */}
               <div
                 style={{
-                  width: 64,
-                  height: 64,
-                  borderRadius: displayMode === 'CIRCLE' ? '50%' : 16,
+                  width: 106,
+                  minHeight: 112,
+                  borderRadius: 18,
                   background: '#ffffff',
-                  border: '1px solid var(--border)',
+                  border: '1px solid #e2e8f0',
                   display: 'flex',
+                  flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  overflow: 'hidden',
+                  gap: 6,
+                  padding: '10px 6px',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
+                  flexShrink: 0,
                 }}
               >
-                {mediaUrlInput.trim() ? (
-                  <img
-                    src={mediaUrlInput.trim()}
-                    alt="Icon preview"
-                    style={{
-                      width: Math.min(56, Number(widthDp || 32)),
-                      height: Math.min(56, Number(heightDp || 32)),
-                      objectFit: displayMode === 'COVER' ? 'cover' : 'contain',
-                    }}
-                  />
-                ) : (
-                  <span style={{ color: '#0F766E', fontSize: 12, fontWeight: 700 }}>{String(selectedIcon.defaultIconName)}</span>
-                )}
+                <div
+                  style={{
+                    width: boxMaxDp,
+                    height: boxMaxDp,
+                    borderRadius: grp === 'MORE_MODULE' || displayMode === 'CIRCLE' ? '50%' : 16,
+                    background: 'rgba(13,148,136,0.12)',
+                    border: '1px dashed rgba(13,148,136,0.35)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    flexShrink: 0,
+                  }}
+                >
+                  {mediaUrlInput.trim() ? (
+                    <img
+                      src={mediaUrlInput.trim()}
+                      alt="Icon preview"
+                      style={{
+                        width: clampedW,
+                        height: clampedH,
+                        borderRadius: displayMode === 'CIRCLE' ? '50%' : 12,
+                        objectFit: displayMode === 'COVER' || displayMode === 'CIRCLE' ? 'cover' : 'contain',
+                      }}
+                    />
+                  ) : (
+                    <span style={{ color: '#0F766E', fontSize: 11, fontWeight: 700 }}>{String(selectedIcon.defaultIconName)}</span>
+                  )}
+                </div>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>
+                  {shortTitle}
+                </span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 <div><strong>Key:</strong> <code>{selectedKey}</code></div>
-                <div><strong>Size:</strong> {widthDp}×{heightDp} dp</div>
+                <div><strong>Fixed App Box:</strong> {boxMaxDp}×{boxMaxDp} dp</div>
+                <div><strong>Inner Icon Size:</strong> {clampedW}×{clampedH} dp</div>
                 <div><strong>Animation:</strong> {animationEnabled && globalAnimatedIconsEnabled ? `On (${animationSpeed}x)` : 'Static Frame'}</div>
               </div>
             </div>
@@ -500,14 +531,40 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                 <span>Custom Icon URL (HTTPS PNG/WebP/GIF)</span>
                 <input value={mediaUrlInput} onChange={(e) => setMediaUrlInput(e.target.value)} placeholder="https://..." />
               </label>
+              <label className="field">
+                <span>Inner Icon Size Slider ({clampedW}×{clampedH} dp inside fixed {boxMaxDp}×{boxMaxDp} box)</span>
+                <input
+                  type="range"
+                  min={16}
+                  max={boxMaxDp}
+                  step={2}
+                  value={Math.round((clampedW + clampedH) / 2)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setWidthDp(v);
+                    setHeightDp(v);
+                  }}
+                />
+              </label>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn ghost sm" onClick={() => { setWidthDp(String(boxMaxDp)); setHeightDp(String(boxMaxDp)); }}>
+                  Full Box ({boxMaxDp}dp)
+                </button>
+                <button type="button" className="btn ghost sm" onClick={() => { const m = Math.max(20, Math.round(boxMaxDp * 0.78)); setWidthDp(String(m)); setHeightDp(String(m)); }}>
+                  Medium ({Math.max(20, Math.round(boxMaxDp * 0.78))}dp)
+                </button>
+                <button type="button" className="btn ghost sm" onClick={() => { const s = Math.max(16, Math.round(boxMaxDp * 0.55)); setWidthDp(String(s)); setHeightDp(String(s)); }}>
+                  Compact ({Math.max(16, Math.round(boxMaxDp * 0.55))}dp)
+                </button>
+              </div>
               <div className="row">
                 <label className="field" style={{ flex: 1 }}>
-                  <span>Width (dp)</span>
-                  <input type="number" min={16} max={96} value={widthDp} onChange={(e) => setWidthDp(e.target.value)} />
+                  <span>Width (dp, max {boxMaxDp})</span>
+                  <input type="number" min={16} max={boxMaxDp} value={widthDp} onChange={(e) => setWidthDp(e.target.value)} />
                 </label>
                 <label className="field" style={{ flex: 1 }}>
-                  <span>Height (dp)</span>
-                  <input type="number" min={16} max={96} value={heightDp} onChange={(e) => setHeightDp(e.target.value)} />
+                  <span>Height (dp, max {boxMaxDp})</span>
+                  <input type="number" min={16} max={boxMaxDp} value={heightDp} onChange={(e) => setHeightDp(e.target.value)} />
                 </label>
               </div>
               <div className="row">
@@ -524,8 +581,8 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
                   <input type="number" step="0.25" min={0.25} max={3} value={animationSpeed} onChange={(e) => setAnimationSpeed(e.target.value)} />
                 </label>
               </div>
-              <label className="row" style={{ gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                <input type="checkbox" checked={animationEnabled} onChange={(e) => setAnimationEnabled(e.target.checked)} />
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={animationEnabled} onChange={(e) => setAnimationEnabled(e.target.checked)} />
                 <span>Enable GIF / WebP animation for this icon</span>
               </label>
               <div className="row">
@@ -534,7 +591,8 @@ export function DynamicIconsTab(props: DynamicIconsTabProps) {
               </div>
             </form>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {pendingResizer && (
