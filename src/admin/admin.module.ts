@@ -15,12 +15,18 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
-import { DEFAULT_FEATURES, RemoteConfigModule, RemoteConfigService } from '../remote-config/remote-config.module';
+import {
+  DEFAULT_FEATURES,
+  DEFAULT_REMOTE_CONFIG,
+  DEFAULT_SLIDER_CONFIG,
+  RemoteConfigModule,
+  RemoteConfigService,
+} from '../remote-config/remote-config.module';
 import { AuthModule } from '../auth/auth.module';
 import { FirebaseService } from '../auth/firebase.service';
 import { SuperAdminGuard } from './super-admin.guard';
@@ -96,8 +102,20 @@ export class UpsertBannerDto {
   placement?: string;
 
   @IsOptional()
+  @IsEnum(['IMAGE', 'GIF', 'WEBP', 'MP4'])
+  mediaType?: string;
+
+  @IsOptional()
   @IsString()
   imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  fallbackImageUrl?: string;
+
+  @IsOptional()
+  @IsEnum(['INTERNAL', 'URL', 'REMOTE_PAGE', 'NONE'])
+  clickActionType?: string;
 
   @IsOptional()
   @IsString()
@@ -120,6 +138,26 @@ export class UpsertBannerDto {
   priority?: number;
 
   @IsOptional()
+  @IsInt()
+  displayOrder?: number;
+
+  @IsOptional()
+  @IsString()
+  aspectRatio?: string;
+
+  @IsOptional()
+  @IsEnum(['DRAFT', 'PUBLISHED', 'SCHEDULED', 'PAUSED', 'ARCHIVED'])
+  status?: string;
+
+  @IsOptional()
+  @IsDateString()
+  scheduledFor?: string;
+
+  @IsOptional()
+  @IsString()
+  campaignId?: string | null;
+
+  @IsOptional()
   @IsDateString()
   startsAt?: string;
 
@@ -130,6 +168,45 @@ export class UpsertBannerDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class ReorderBannersDto {
+  @IsArray()
+  orderedIds: string[];
+}
+
+export class UpdateSliderConfigDto {
+  @IsOptional()
+  @IsBoolean()
+  showHomeSlider?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  autoPlay?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1500)
+  @Max(20000)
+  slideDurationMs?: number;
+
+  @IsOptional()
+  @IsEnum(['slide', 'fade', 'zoom'])
+  transitionAnimation?: string;
+
+  @IsOptional()
+  @IsString()
+  aspectRatio?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(80)
+  @Max(320)
+  heightDp?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  manualSwipe?: boolean;
 }
 
 export class UpsertAppVersionDto {
@@ -575,27 +652,51 @@ export class AdminService {
     return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
-  listBanners() {
-    return this.prisma.notificationBanner.findMany({ orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }] });
+  async listBanners() {
+    await this.remoteConfig.promoteScheduled();
+    return this.prisma.notificationBanner.findMany({
+      orderBy: [{ displayOrder: 'asc' }, { priority: 'asc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  private assertSafeHttpsMedia(url?: string | null, fieldName = 'imageUrl') {
+    const clean = (url ?? '').trim();
+    if (!clean) return;
+    if (!clean.startsWith('https://')) {
+      throw new BadRequestException(`${fieldName} must use a valid HTTPS URL.`);
+    }
   }
 
   async createBanner(dto: UpsertBannerDto) {
+    this.assertSafeHttpsMedia(dto.imageUrl, 'imageUrl');
+    this.assertSafeHttpsMedia(dto.fallbackImageUrl, 'fallbackImageUrl');
+    this.remoteConfig.validateDestination(dto.ctaTarget);
+    const status = dto.status ?? (dto.scheduledFor ? 'SCHEDULED' : dto.isActive === false ? 'DRAFT' : 'PUBLISHED');
+    const isActive = status === 'PUBLISHED' ? (dto.isActive ?? true) : false;
     const res = await this.prisma.notificationBanner.create({
       data: {
-        title: dto.title,
+        title: dto.title.trim(),
         subtitle: dto.subtitle ?? '',
         body: dto.body,
         type: dto.type ?? 'INFO',
         placement: dto.placement ?? 'HOME_CAROUSEL',
-        imageUrl: dto.imageUrl,
+        mediaType: dto.mediaType ?? 'IMAGE',
+        imageUrl: dto.imageUrl?.trim() || null,
+        fallbackImageUrl: dto.fallbackImageUrl?.trim() || null,
+        clickActionType: dto.clickActionType ?? 'INTERNAL',
         ctaLabel: dto.ctaLabel,
         ctaTarget: dto.ctaTarget,
         language: dto.language ?? 'ALL',
         targetRole: dto.targetRole ?? 'ALL',
         priority: dto.priority ?? 10,
+        displayOrder: dto.displayOrder ?? 10,
+        aspectRatio: dto.aspectRatio ?? '16:5',
+        status,
+        scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+        campaignId: dto.campaignId || null,
         startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
         endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
-        isActive: dto.isActive ?? true,
+        isActive,
       },
     });
     this.remoteConfig.invalidateCache();
@@ -603,23 +704,38 @@ export class AdminService {
   }
 
   async updateBanner(id: string, dto: UpsertBannerDto) {
+    this.assertSafeHttpsMedia(dto.imageUrl, 'imageUrl');
+    this.assertSafeHttpsMedia(dto.fallbackImageUrl, 'fallbackImageUrl');
+    this.remoteConfig.validateDestination(dto.ctaTarget);
+    const existing = await this.prisma.notificationBanner.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Banner not found');
+    const status = dto.status ?? (dto.scheduledFor ? 'SCHEDULED' : dto.isActive === false ? 'PAUSED' : 'PUBLISHED');
+    const isActive = status === 'PUBLISHED' ? (dto.isActive ?? true) : false;
     const res = await this.prisma.notificationBanner.update({
       where: { id },
       data: {
-        title: dto.title,
+        title: dto.title.trim(),
         subtitle: dto.subtitle ?? '',
         body: dto.body,
-        type: dto.type ?? 'INFO',
-        placement: dto.placement ?? 'HOME_CAROUSEL',
-        imageUrl: dto.imageUrl,
+        type: dto.type ?? existing.type,
+        placement: dto.placement ?? existing.placement,
+        mediaType: dto.mediaType ?? existing.mediaType,
+        imageUrl: dto.imageUrl !== undefined ? (dto.imageUrl?.trim() || null) : existing.imageUrl,
+        fallbackImageUrl: dto.fallbackImageUrl !== undefined ? (dto.fallbackImageUrl?.trim() || null) : existing.fallbackImageUrl,
+        clickActionType: dto.clickActionType ?? existing.clickActionType,
         ctaLabel: dto.ctaLabel,
         ctaTarget: dto.ctaTarget,
-        language: dto.language ?? 'ALL',
-        targetRole: dto.targetRole ?? 'ALL',
-        priority: dto.priority ?? 10,
+        language: dto.language ?? existing.language,
+        targetRole: dto.targetRole ?? existing.targetRole,
+        priority: dto.priority ?? existing.priority,
+        displayOrder: dto.displayOrder ?? existing.displayOrder,
+        aspectRatio: dto.aspectRatio ?? existing.aspectRatio,
+        status,
+        scheduledFor: dto.scheduledFor ? new Date(dto.scheduledFor) : null,
+        campaignId: dto.campaignId !== undefined ? (dto.campaignId || null) : existing.campaignId,
         startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
         endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
-        isActive: dto.isActive ?? true,
+        isActive,
       },
     });
     this.remoteConfig.invalidateCache();
@@ -633,9 +749,103 @@ export class AdminService {
   }
 
   async toggleBanner(id: string, isActive: boolean) {
-    const res = await this.prisma.notificationBanner.update({ where: { id }, data: { isActive } });
+    const res = await this.prisma.notificationBanner.update({
+      where: { id },
+      data: { isActive, status: isActive ? 'PUBLISHED' : 'PAUSED' },
+    });
     this.remoteConfig.invalidateCache();
     return res;
+  }
+
+  async publishBanner(id: string) {
+    const res = await this.prisma.notificationBanner.update({
+      where: { id },
+      data: { isActive: true, status: 'PUBLISHED', scheduledFor: null },
+    });
+    this.remoteConfig.invalidateCache();
+    return res;
+  }
+
+  async duplicateBanner(id: string) {
+    const src = await this.prisma.notificationBanner.findUnique({ where: { id } });
+    if (!src) throw new NotFoundException('Banner not found');
+    const copy = await this.prisma.notificationBanner.create({
+      data: {
+        title: `${src.title} (Copy)`,
+        subtitle: src.subtitle,
+        body: src.body,
+        type: src.type,
+        placement: src.placement,
+        mediaType: src.mediaType,
+        imageUrl: src.imageUrl,
+        fallbackImageUrl: src.fallbackImageUrl,
+        clickActionType: src.clickActionType,
+        ctaLabel: src.ctaLabel,
+        ctaTarget: src.ctaTarget,
+        language: src.language,
+        targetRole: src.targetRole,
+        priority: src.priority,
+        displayOrder: src.displayOrder + 1,
+        aspectRatio: src.aspectRatio,
+        status: 'DRAFT',
+        isActive: false,
+        campaignId: src.campaignId,
+      },
+    });
+    return copy;
+  }
+
+  async reorderBanners(orderedIds: string[]) {
+    if (!orderedIds.length) return { updated: 0 };
+    await this.prisma.$transaction(
+      orderedIds.map((id, idx) =>
+        this.prisma.notificationBanner.updateMany({
+          where: { id },
+          data: { displayOrder: idx + 1 },
+        }),
+      ),
+    );
+    this.remoteConfig.invalidateCache();
+    return { updated: orderedIds.length };
+  }
+
+  async getSliderConfig() {
+    await this.remoteConfig.ensureSeedDefaults();
+    const pub = await this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    const cfg = (pub?.configJson as Record<string, unknown> | undefined) ?? DEFAULT_REMOTE_CONFIG;
+    return {
+      ...DEFAULT_SLIDER_CONFIG,
+      ...((cfg.sliderConfig as Record<string, unknown> | undefined) ?? {}),
+    };
+  }
+
+  async updateSliderConfig(actorId: string, dto: UpdateSliderConfigDto) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const pub = await this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    const maxRow = await this.prisma.remoteConfigRevision.findFirst({ orderBy: { version: 'desc' } });
+    const baseCfg = ((pub?.configJson as Record<string, unknown> | undefined) ?? DEFAULT_REMOTE_CONFIG);
+    const nextSlider = {
+      ...DEFAULT_SLIDER_CONFIG,
+      ...((baseCfg.sliderConfig as Record<string, unknown> | undefined) ?? {}),
+      ...Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)),
+    };
+    const nextCfg = { ...baseCfg, sliderConfig: nextSlider };
+    const nextVer = (maxRow?.version ?? 0) + 1;
+    await this.prisma.$transaction([
+      this.prisma.remoteConfigRevision.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } }),
+      this.prisma.remoteConfigRevision.create({
+        data: {
+          version: nextVer,
+          status: 'PUBLISHED',
+          note: 'Updated Home Slider settings',
+          configJson: nextCfg as never,
+          publishedAt: new Date(),
+          publishedByUserId: actorId,
+        },
+      }),
+    ]);
+    this.remoteConfig.invalidateCache();
+    return nextSlider;
   }
 
   listAppVersions() {
@@ -917,6 +1127,21 @@ export class AdminController {
     return this.admin.listBanners();
   }
 
+  @Get('banners/slider-config')
+  sliderConfig() {
+    return this.admin.getSliderConfig();
+  }
+
+  @Put('banners/slider-config')
+  updateSliderConfig(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpdateSliderConfigDto) {
+    return this.admin.updateSliderConfig(actor.userId, dto);
+  }
+
+  @Post('banners/reorder')
+  reorderBanners(@Body() dto: ReorderBannersDto) {
+    return this.admin.reorderBanners(dto.orderedIds ?? []);
+  }
+
   @Post('banners')
   createBanner(@Body() dto: UpsertBannerDto) {
     return this.admin.createBanner(dto);
@@ -925,6 +1150,16 @@ export class AdminController {
   @Put('banners/:id')
   updateBanner(@Param('id') id: string, @Body() dto: UpsertBannerDto) {
     return this.admin.updateBanner(id, dto);
+  }
+
+  @Post('banners/:id/publish')
+  publishBanner(@Param('id') id: string) {
+    return this.admin.publishBanner(id);
+  }
+
+  @Post('banners/:id/duplicate')
+  duplicateBanner(@Param('id') id: string) {
+    return this.admin.duplicateBanner(id);
   }
 
   @Delete('banners/:id')

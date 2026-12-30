@@ -83,8 +83,54 @@ export const DEFAULT_FEATURES = [
   { featureId: 'notifications', featureName: 'Announcements & Alerts', category: 'MESSAGING', iconName: 'notifications', sortOrder: 22, description: 'In-app and push announcements' },
 ];
 
+export const DEFAULT_SLIDER_CONFIG = {
+  showHomeSlider: true,
+  autoPlay: true,
+  slideDurationMs: 4000,
+  transitionAnimation: 'slide', // slide | fade | zoom
+  aspectRatio: '16:5', // 16:5 | 16:9 | 3:1 | 21:9 | 1:1
+  heightDp: 124,
+  manualSwipe: true,
+};
+
+export const DEFAULT_DYNAMIC_ICONS = [
+  // Bottom navigation tabs
+  { iconKey: 'nav_home', label: 'Bottom Nav: Home', groupName: 'BOTTOM_NAV', defaultIconName: 'home', widthDp: 24, heightDp: 24 },
+  { iconKey: 'nav_khata', label: 'Bottom Nav: Khata', groupName: 'BOTTOM_NAV', defaultIconName: 'menu_book', widthDp: 24, heightDp: 24 },
+  { iconKey: 'nav_stock', label: 'Bottom Nav: Stock', groupName: 'BOTTOM_NAV', defaultIconName: 'inventory_2', widthDp: 24, heightDp: 24 },
+  { iconKey: 'nav_more', label: 'Bottom Nav: More', groupName: 'BOTTOM_NAV', defaultIconName: 'grid_view', widthDp: 24, heightDp: 24 },
+  // Home quick action tiles
+  { iconKey: 'tile_new_bill', label: 'Home Tile: New Bill', groupName: 'QUICK_ACTION', defaultIconName: 'receipt_long', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_khata', label: 'Home Tile: Udhar Khata', groupName: 'QUICK_ACTION', defaultIconName: 'menu_book', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_expenses', label: 'Home Tile: Expenses', groupName: 'QUICK_ACTION', defaultIconName: 'payments', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_sales', label: 'Home Tile: Bill History', groupName: 'QUICK_ACTION', defaultIconName: 'history', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_staff', label: 'Home Tile: Staff', groupName: 'QUICK_ACTION', defaultIconName: 'badge', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_suppliers', label: 'Home Tile: Suppliers', groupName: 'QUICK_ACTION', defaultIconName: 'local_shipping', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_reports', label: 'Home Tile: Reports', groupName: 'QUICK_ACTION', defaultIconName: 'bar_chart', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_cash_drawer', label: 'Home Tile: Cash Notes', groupName: 'QUICK_ACTION', defaultIconName: 'payments_outlined', widthDp: 34, heightDp: 34 },
+  { iconKey: 'tile_profile', label: 'Home Tile: My Profile', groupName: 'QUICK_ACTION', defaultIconName: 'person', widthDp: 34, heightDp: 34 },
+  // Home header icon
+  { iconKey: 'hdr_notifications', label: 'Home Header: Notifications', groupName: 'HEADER', defaultIconName: 'notifications_none', widthDp: 26, heightDp: 26 },
+  // More & Settings module rows
+  { iconKey: 'feat_bill_look', label: 'More: Bill Look & Logo', groupName: 'MORE_MODULE', defaultIconName: 'receipt_long', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_app_lock', label: 'More: App Lock PIN', groupName: 'MORE_MODULE', defaultIconName: 'lock', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_app_reset', label: 'More: App Reset', groupName: 'MORE_MODULE', defaultIconName: 'restart_alt', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_cash_drawer', label: 'More: Cash Notes & Drawer', groupName: 'MORE_MODULE', defaultIconName: 'payments_outlined', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_item_photos', label: 'More: Item Photos', groupName: 'MORE_MODULE', defaultIconName: 'add_a_photo', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_sales', label: 'More: Bill History', groupName: 'MORE_MODULE', defaultIconName: 'history', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_expenses', label: 'More: Expenses', groupName: 'MORE_MODULE', defaultIconName: 'payments', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_staff', label: 'More: Staff Management', groupName: 'MORE_MODULE', defaultIconName: 'badge', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_purchases', label: 'More: Suppliers & Purchases', groupName: 'MORE_MODULE', defaultIconName: 'local_shipping', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_reports', label: 'More: Profit & GST Reports', groupName: 'MORE_MODULE', defaultIconName: 'bar_chart', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_subscription', label: 'More: Subscription & Plans', groupName: 'MORE_MODULE', defaultIconName: 'workspace_premium', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_support', label: 'More: Support & Help', groupName: 'MORE_MODULE', defaultIconName: 'support_agent', widthDp: 26, heightDp: 26 },
+  { iconKey: 'feat_notifications', label: 'More: Notifications Inbox', groupName: 'MORE_MODULE', defaultIconName: 'notifications', widthDp: 26, heightDp: 26 },
+] as const;
+
 export const DEFAULT_REMOTE_CONFIG = {
   globalKillSwitch: false,
+  globalAnimatedIconsEnabled: true,
+  sliderConfig: DEFAULT_SLIDER_CONFIG,
   killSwitchMessage: 'Maintenance in progress. Offline billing and khata continue working safely.',
   navigation: {
     bottomNav: [
@@ -170,14 +216,22 @@ export const DEFAULT_THEME_TOKENS = {
 };
 
 export class TelemetryDto {
-  @IsEnum(['banner', 'ad', 'notification'])
-  kind: 'banner' | 'ad' | 'notification';
+  @IsEnum(['banner', 'ad', 'icon', 'notification'])
+  kind: 'banner' | 'ad' | 'icon' | 'notification';
 
   @IsString()
   id: string;
 
-  @IsEnum(['impression', 'click', 'conversion'])
-  event: 'impression' | 'click' | 'conversion';
+  @IsEnum(['impression', 'unique_impression', 'click', 'conversion', 'dismiss', 'media_error'])
+  event: 'impression' | 'unique_impression' | 'click' | 'conversion' | 'dismiss' | 'media_error';
+
+  @IsOptional()
+  @IsString()
+  placementKey?: string;
+
+  @IsOptional()
+  @IsString()
+  campaignId?: string;
 }
 
 @Injectable()
@@ -318,6 +372,24 @@ export class RemoteConfigService {
       });
     }
 
+    const iconCount = await this.prisma.dynamicIconConfig.count();
+    if (iconCount < DEFAULT_DYNAMIC_ICONS.length) {
+      for (const ic of DEFAULT_DYNAMIC_ICONS) {
+        await this.prisma.dynamicIconConfig.upsert({
+          where: { iconKey: ic.iconKey },
+          update: {},
+          create: {
+            iconKey: ic.iconKey,
+            label: ic.label,
+            groupName: ic.groupName,
+            defaultIconName: ic.defaultIconName,
+            widthDp: ic.widthDp,
+            heightDp: ic.heightDp,
+          },
+        });
+      }
+    }
+
     const cmsCount = await this.prisma.cmsArticle.count();
     if (cmsCount === 0) {
       await this.prisma.cmsArticle.createMany({
@@ -411,11 +483,33 @@ export class RemoteConfigService {
       where: { status: 'ACTIVE', endsAt: { lt: now } },
       data: { status: 'ARCHIVED' },
     });
+    const mktPromoted = await this.prisma.marketingCampaign.updateMany({
+      where: { status: 'SCHEDULED', OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+      data: { status: 'ACTIVE' },
+    });
+    const mktExpired = await this.prisma.marketingCampaign.updateMany({
+      where: { status: 'ACTIVE', endsAt: { lt: now } },
+      data: { status: 'ARCHIVED' },
+    });
+    const banPromoted = await this.prisma.notificationBanner.updateMany({
+      where: {
+        status: 'SCHEDULED',
+        OR: [{ scheduledFor: { lte: now } }, { scheduledFor: null, startsAt: { lte: now } }],
+      },
+      data: { status: 'PUBLISHED', isActive: true },
+    });
     const banExpired = await this.prisma.notificationBanner.updateMany({
       where: { isActive: true, endsAt: { lt: now } },
-      data: { isActive: false },
+      data: { isActive: false, status: 'ARCHIVED' },
     });
-    if (adPromoted.count > 0 || adExpired.count > 0 || banExpired.count > 0) {
+    if (
+      adPromoted.count > 0 ||
+      adExpired.count > 0 ||
+      mktPromoted.count > 0 ||
+      mktExpired.count > 0 ||
+      banPromoted.count > 0 ||
+      banExpired.count > 0
+    ) {
       mutated = true;
     }
 
@@ -442,24 +536,26 @@ export class RemoteConfigService {
     await this.promoteScheduled();
     const now = new Date();
 
-    const [revision, theme, features, banners, placements, pages, versionCfg, notifications, plans, cms] = await Promise.all([
+    const [revision, theme, features, banners, placements, pages, versionCfg, notifications, plans, cms, dynamicIcons, campaigns] = await Promise.all([
       this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } }),
       this.prisma.themePreset.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { publishedAt: 'desc' } }),
       this.prisma.featureFlag.findMany({ orderBy: { sortOrder: 'asc' } }),
       this.prisma.notificationBanner.findMany({
         where: {
           isActive: true,
+          status: { in: ['PUBLISHED', 'ACTIVE'] },
           AND: [
             { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
             { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
             { OR: [{ language: 'ALL' }, { language: lang }] },
           ],
         },
-        orderBy: [{ priority: 'asc' }, { updatedAt: 'desc' }],
-        take: 20,
+        orderBy: [{ displayOrder: 'asc' }, { priority: 'asc' }, { updatedAt: 'desc' }],
+        take: 40,
       }),
       this.prisma.adPlacement.findMany({
         where: { enabled: true },
+        orderBy: [{ displayOrder: 'asc' }, { slotKey: 'asc' }],
         include: { campaign: true },
       }),
       this.prisma.dynamicPage.findMany({
@@ -488,13 +584,39 @@ export class RemoteConfigService {
         where: { isPublished: true, language: lang },
         orderBy: { sortOrder: 'asc' },
       }),
+      this.prisma.dynamicIconConfig.findMany({
+        where: { isActive: true },
+        orderBy: [{ groupName: 'asc' }, { iconKey: 'asc' }],
+      }),
+      this.prisma.marketingCampaign.findMany({
+        where: {
+          status: 'ACTIVE',
+          AND: [
+            { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+            { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
+          ],
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 20,
+      }),
     ]);
+
+    const activeCampaignIds = new Set(campaigns.map((c) => c.id));
+    const pausedOrExpiredCampaignIds = new Set(
+      (await this.prisma.marketingCampaign.findMany({ where: { status: { not: 'ACTIVE' } }, select: { id: true } })).map((x) => x.id),
+    );
+    const activeBanners = banners.filter((b) => !b.campaignId || (activeCampaignIds.has(b.campaignId) && !pausedOrExpiredCampaignIds.has(b.campaignId)));
 
     const activePlacements = placements
       .filter((p) => !DISALLOWED_AD_SCREENS.includes(p.screenKey as never))
       .filter((p) => {
+        if (p.startsAt && p.startsAt > now) return false;
+        if (p.endsAt && p.endsAt < now) return false;
         const c = p.campaign;
         if (!c || c.status !== 'ACTIVE') return false;
+        if (c.campaignId && pausedOrExpiredCampaignIds.has(c.campaignId)) return false;
+        if (c.maxTotalImpressions != null && c.impressions >= c.maxTotalImpressions) return false;
+        if (p.maxImpressions != null && c.impressions >= p.maxImpressions) return false;
         if (c.startsAt && c.startsAt > now) return false;
         if (c.endsAt && c.endsAt < now) return false;
         if (params.plan && Array.isArray(c.targetPlansJson) && c.targetPlansJson.length > 0) {
@@ -512,9 +634,14 @@ export class RemoteConfigService {
         slotKey: p.slotKey,
         screenKey: p.screenKey,
         position: p.position,
+        displayOrder: p.displayOrder,
         widthDp: p.widthDp,
         heightDp: p.heightDp,
         frequencySeconds: p.frequencySeconds,
+        maxImpressions: p.maxImpressions,
+        backgroundHex: p.backgroundHex,
+        borderHex: p.borderHex,
+        borderRadius: p.borderRadius,
         campaign: p.campaign,
       }));
 
@@ -537,15 +664,26 @@ export class RemoteConfigService {
           : n;
       });
 
+    const rawCfg = (revision?.configJson as Record<string, unknown> | undefined) ?? DEFAULT_REMOTE_CONFIG;
+    const sliderConfig = {
+      ...DEFAULT_SLIDER_CONFIG,
+      ...((rawCfg.sliderConfig as Record<string, unknown> | undefined) ?? {}),
+    };
+    const globalAnimatedIconsEnabled = rawCfg.globalAnimatedIconsEnabled !== false;
+
     const bundle = {
       version: revision?.version ?? 1,
       publishedAt: revision?.publishedAt ?? new Date().toISOString(),
-      config: revision?.configJson ?? DEFAULT_REMOTE_CONFIG,
+      config: rawCfg,
+      sliderConfig,
+      globalAnimatedIconsEnabled,
+      dynamicIcons,
+      campaigns,
       theme: theme
         ? { id: theme.id, name: theme.name, mode: theme.mode, tokens: theme.tokensJson }
         : { id: 'default', name: 'Default', mode: 'LIGHT', tokens: DEFAULT_THEME_TOKENS },
       features,
-      banners,
+      banners: activeBanners,
       adPlacements: activePlacements,
       pages,
       appVersion: versionCfg,
@@ -602,18 +740,33 @@ export class RemoteConfigService {
   }
 
   async recordTelemetry(dto: TelemetryDto) {
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const placementKey = (dto.placementKey || 'ALL').trim() || 'ALL';
+    const campaignId = (dto.campaignId || '').trim();
+
     if (dto.kind === 'banner') {
-      await this.prisma.notificationBanner.updateMany({
-        where: { id: dto.id },
-        data: dto.event === 'click' ? { clicks: { increment: 1 } } : { impressions: { increment: 1 } },
-      });
+      const data =
+        dto.event === 'click'
+          ? { clicks: { increment: 1 } }
+          : dto.event === 'media_error'
+            ? { mediaErrors: { increment: 1 } }
+            : dto.event === 'impression' || dto.event === 'unique_impression'
+              ? { impressions: { increment: 1 } }
+              : {};
+      if (Object.keys(data).length > 0) {
+        await this.prisma.notificationBanner.updateMany({ where: { id: dto.id }, data });
+      }
     } else if (dto.kind === 'ad') {
       const data =
         dto.event === 'conversion'
           ? { conversions: { increment: 1 } }
           : dto.event === 'click'
             ? { clicks: { increment: 1 } }
-            : { impressions: { increment: 1 } };
+            : dto.event === 'dismiss'
+              ? { dismissals: { increment: 1 } }
+              : dto.event === 'media_error'
+                ? { mediaErrors: { increment: 1 } }
+                : { impressions: { increment: 1 } };
       await this.prisma.adCampaign.updateMany({ where: { id: dto.id }, data });
     } else if (dto.kind === 'notification' && dto.event === 'click') {
       await this.prisma.adminNotification.updateMany({
@@ -621,6 +774,43 @@ export class RemoteConfigService {
         data: { clickCount: { increment: 1 } },
       });
     }
+
+    const inc = {
+      impressions: dto.event === 'impression' || dto.event === 'unique_impression' ? 1 : 0,
+      uniqueApprox: dto.event === 'unique_impression' ? 1 : 0,
+      clicks: dto.event === 'click' ? 1 : 0,
+      conversions: dto.event === 'conversion' ? 1 : 0,
+      dismissals: dto.event === 'dismiss' ? 1 : 0,
+      mediaErrors: dto.event === 'media_error' ? 1 : 0,
+    };
+
+    await this.prisma.remoteMediaDailyStat.upsert({
+      where: {
+        dayKey_kind_targetId_placementKey: {
+          dayKey,
+          kind: dto.kind,
+          targetId: dto.id,
+          placementKey,
+        },
+      },
+      update: {
+        impressions: { increment: inc.impressions },
+        uniqueApprox: { increment: inc.uniqueApprox },
+        clicks: { increment: inc.clicks },
+        conversions: { increment: inc.conversions },
+        dismissals: { increment: inc.dismissals },
+        mediaErrors: { increment: inc.mediaErrors },
+        ...(campaignId ? { campaignId } : {}),
+      },
+      create: {
+        dayKey,
+        kind: dto.kind,
+        targetId: dto.id,
+        placementKey,
+        campaignId,
+        ...inc,
+      },
+    });
     return { recorded: true };
   }
 }

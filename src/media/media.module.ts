@@ -4,6 +4,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Headers,
   Injectable,
   Module,
   NotFoundException,
@@ -34,6 +35,7 @@ export const PUBLIC_SAFE_MEDIA_CATEGORIES = new Set([
   'LOGO',
   'BACKGROUND',
   'ICON',
+  'VIDEO',
 ]);
 
 export class PresignUploadDto {
@@ -188,7 +190,8 @@ export class PublicMediaController {
   @Get(':assetRef')
   async servePublicAsset(
     @Param('assetRef') assetRef: string,
-    @Res() res: { setHeader: (k: string, v: string) => void; send: (buf: Buffer) => void },
+    @Headers('range') rangeHeader?: string,
+    @Res() res?: { setHeader: (k: string, v: string) => void; status?: (code: number) => unknown; send: (buf: Buffer) => void },
   ) {
     const cleanId = assetRef.replace(/\.[A-Za-z0-9]{2,5}$/, '').trim();
     if (!cleanId) throw new NotFoundException('Media asset not found');
@@ -203,13 +206,29 @@ export class PublicMediaController {
     }
 
     const bytes = await this.signer.getObjectBytes(asset.bucket, asset.key);
-    res.setHeader('Content-Type', asset.contentType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(bytes.length));
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(bytes);
+    const total = bytes.length;
+    res?.setHeader('Content-Type', asset.contentType || 'application/octet-stream');
+    res?.setHeader('Accept-Ranges', 'bytes');
+    res?.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res?.setHeader('Access-Control-Allow-Origin', '*');
+    res?.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+    const rangeMatch = typeof rangeHeader === 'string' ? rangeHeader.match(/^bytes=(\d*)-(\d*)$/i) : null;
+    if (rangeMatch && total > 0) {
+      const start = rangeMatch[1] ? Math.min(Number(rangeMatch[1]), total - 1) : 0;
+      const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), total - 1) : total - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end) {
+        const chunk = bytes.subarray(start, end + 1);
+        res?.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res?.setHeader('Content-Length', String(chunk.length));
+        res?.status?.(206);
+        res?.send(chunk);
+        return;
+      }
+    }
+
+    res?.setHeader('Content-Length', String(total));
+    res?.send(bytes);
   }
 }
 

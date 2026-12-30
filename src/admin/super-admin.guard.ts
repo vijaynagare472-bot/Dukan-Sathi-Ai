@@ -63,6 +63,12 @@ export class SuperAdminGuard implements CanActivate {
       accepted = write ? ['ads:write'] : ['analytics:read', 'ads:write'];
     } else if (path.includes('banners')) {
       accepted = write ? ['banners:write'] : ['analytics:read', 'banners:write'];
+    } else if (path.includes('campaigns') || path.includes('ads') || path.includes('ad-placements')) {
+      accepted = write ? ['ads:write', 'banners:write'] : ['analytics:read', 'ads:write', 'banners:write'];
+    } else if (path.includes('icons')) {
+      accepted = write ? ['features:write', 'ui_builder:write', 'banners:write'] : ['analytics:read', 'features:write', 'ui_builder:write'];
+    } else if (path.includes('media-analytics')) {
+      accepted = ['analytics:read'];
     } else if (path.includes('themes')) {
       accepted = write ? ['themes:publish'] : ['analytics:read', 'themes:publish'];
     } else if (path.includes('features')) {

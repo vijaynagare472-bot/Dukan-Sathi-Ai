@@ -170,15 +170,67 @@ export async function uploadMediaViaPresign(
 }
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4']);
 
-function inferImageMime(file: File): string {
+function inferMediaMime(file: File): string {
   const t = (file.type || '').toLowerCase();
-  if (ALLOWED_IMAGE_TYPES.has(t)) return t;
+  if (ALLOWED_MEDIA_TYPES.has(t)) return t;
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.mp4')) return 'video/mp4';
   return '';
+}
+
+async function computeSha256Hex(file: File): Promise<string> {
+  try {
+    if (!window.crypto?.subtle) return '';
+    const buf = await file.arrayBuffer();
+    const hash = await window.crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(hash))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return '';
+  }
+}
+
+function readMediaDimensions(file: File, mime: string): Promise<{ widthPx?: number; heightPx?: number; durationMs?: number }> {
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(file);
+    if (mime === 'video/mp4') {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.onloadedmetadata = () => {
+        const res = {
+          widthPx: v.videoWidth || undefined,
+          heightPx: v.videoHeight || undefined,
+          durationMs: Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : undefined,
+        };
+        URL.revokeObjectURL(objUrl);
+        resolve(res);
+      };
+      v.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve({});
+      };
+      v.src = objUrl;
+      return;
+    }
+    const img = new window.Image();
+    img.onload = () => {
+      const res = { widthPx: img.naturalWidth || undefined, heightPx: img.naturalHeight || undefined };
+      URL.revokeObjectURL(objUrl);
+      resolve(res);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve({});
+    };
+    img.src = objUrl;
+  });
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -209,39 +261,64 @@ function xhrUploadWithProgress(
     xhr.onload = () => resolve({ status: xhr.status, responseText: xhr.responseText || '' });
     xhr.onerror = () => reject(new Error('Network upload error'));
     xhr.ontimeout = () => reject(new Error('Upload timed out'));
-    xhr.timeout = 60_000;
+    xhr.timeout = 120_000;
     xhr.send(body);
   });
 }
 
-export async function uploadNotificationImage(
+export interface UploadedMediaResult {
+  id: string;
+  publicUrl: string;
+  sizeBytes: number;
+  contentType: string;
+  widthPx?: number;
+  heightPx?: number;
+  durationMs?: number;
+  duplicateWarning?: string | null;
+  sizeWarning?: string;
+}
+
+export async function uploadAdminMediaFile(
   file: File,
+  category: string,
   token: string,
   onProgress: (pct: number) => void,
-): Promise<{ id: string; publicUrl: string; sizeBytes: number; contentType: string; sizeWarning?: string }> {
-  const mime = inferImageMime(file);
-  if (!mime) {
-    throw new Error('Unsupported format. Please upload JPG, JPEG, PNG, or WEBP.');
+  tags: string[] = ['admin'],
+  options?: { imagesOnly?: boolean },
+): Promise<UploadedMediaResult> {
+  const mime = inferMediaMime(file);
+  if (!mime || (options?.imagesOnly && !ALLOWED_IMAGE_TYPES.has(mime))) {
+    throw new Error(
+      options?.imagesOnly
+        ? 'Unsupported format. Please upload JPG, JPEG, PNG, or WEBP.'
+        : 'Unsupported format. Supported formats: JPG, JPEG, PNG, WEBP, GIF, MP4.',
+    );
   }
   if (file.size <= 0) {
     throw new Error('Selected file is empty.');
   }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Image exceeds 5 MB limit. Please compress or pick a smaller image.');
+  const maxBytes = mime === 'video/mp4' ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(`File exceeds ${Math.round(maxBytes / (1024 * 1024))} MB upload limit.`);
   }
   const sizeWarning =
-    file.size > 1024 * 1024
-      ? `Image is ${(file.size / (1024 * 1024)).toFixed(2)} MB. Android FCM recommends <= 1 MB for reliable delivery.`
-      : undefined;
+    mime === 'image/gif' && file.size > 350 * 1024
+      ? `GIF is ${Math.round(file.size / 1024)} KB. Keeping GIFs under 350 KB ensures ultra-smooth Android scrolling.`
+      : mime !== 'video/mp4' && file.size > 1024 * 1024
+        ? `File is ${(file.size / (1024 * 1024)).toFixed(2)} MB.`
+        : undefined;
 
   onProgress(5);
+  const [dims, sha256] = await Promise.all([readMediaDimensions(file, mime), computeSha256Hex(file)]);
+  const effectiveCategory = mime === 'video/mp4' ? 'VIDEO' : category;
+
   try {
     const pre = await apiFetch<{ bucket: string; key: string; uploadUrl: string }>(
       '/admin/media/presign-upload',
       {
         method: 'POST',
         body: JSON.stringify({
-          category: 'NOTIFICATION_IMAGE',
+          category: effectiveCategory,
           fileName: file.name,
           contentType: mime,
           sizeBytes: file.size,
@@ -253,17 +330,19 @@ export async function uploadNotificationImage(
     if (put.status < 200 || put.status >= 300) {
       throw new Error(`Direct S3 PUT HTTP ${put.status}`);
     }
-    const conf = await apiFetch<{ id: string; publicUrl?: string; downloadUrl?: string }>(
+    const conf = await apiFetch<{ id: string; publicUrl?: string; downloadUrl?: string; duplicateWarning?: string | null }>(
       '/admin/media/confirm',
       {
         method: 'POST',
         body: JSON.stringify({
           key: pre.key,
           fileName: file.name,
-          category: 'NOTIFICATION_IMAGE',
+          category: effectiveCategory,
           contentType: mime,
           sizeBytes: file.size,
-          tags: ['notification'],
+          ...dims,
+          sha256,
+          tags,
         }),
       },
       token,
@@ -274,21 +353,26 @@ export async function uploadNotificationImage(
       publicUrl: conf.publicUrl || conf.downloadUrl || '',
       sizeBytes: file.size,
       contentType: mime,
+      ...dims,
+      duplicateWarning: conf.duplicateWarning,
       sizeWarning,
     };
   } catch {
-    // Fallback to backend authenticated upload endpoint if direct S3 PUT CORS rejects localhost/proxy
+    if (file.size > 11 * 1024 * 1024) {
+      throw new Error('Large video upload requires direct S3 PUT; please verify S3 CORS or pick a file under 11 MB.');
+    }
     const latestToken = loadSession()?.accessToken || token;
     const base64Data = await readFileAsBase64(file);
     const res = await xhrUploadWithProgress(
       'POST',
       `${API_BASE}/admin/media/upload-base64`,
       JSON.stringify({
-        category: 'NOTIFICATION_IMAGE',
+        category: effectiveCategory,
         fileName: file.name,
         contentType: mime,
         base64Data,
-        tags: ['notification'],
+        ...dims,
+        tags,
       }),
       {
         'Content-Type': 'application/json',
@@ -306,14 +390,24 @@ export async function uploadNotificationImage(
       }
       throw new Error(msg);
     }
-    const data = JSON.parse(res.responseText) as { id: string; publicUrl?: string; downloadUrl?: string };
+    const data = JSON.parse(res.responseText) as { id: string; publicUrl?: string; downloadUrl?: string; duplicateWarning?: string | null };
     onProgress(100);
     return {
       id: data.id,
       publicUrl: data.publicUrl || data.downloadUrl || '',
       sizeBytes: file.size,
       contentType: mime,
+      ...dims,
+      duplicateWarning: data.duplicateWarning,
       sizeWarning,
     };
   }
+}
+
+export async function uploadNotificationImage(
+  file: File,
+  token: string,
+  onProgress: (pct: number) => void,
+): Promise<UploadedMediaResult> {
+  return uploadAdminMediaFile(file, 'NOTIFICATION_IMAGE', token, onProgress, ['notification'], { imagesOnly: true });
 }

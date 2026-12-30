@@ -23,14 +23,13 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Tag,
   Users,
 } from 'lucide-react';
 import { AdminSession, apiFetch, downloadCsv, loadSession, saveSession } from './api';
 import {
-  AdsManagerTab,
-  BannersTab,
   NavigationAndFeaturesTab,
   PageBuilderTab,
   Rec,
@@ -38,13 +37,19 @@ import {
   UiControlCenterTab,
 } from './components/StudioTabs';
 import {
-  MediaLibraryTab,
   MonetizationTab,
   NotificationsAndCmsTab,
   OpsAndSecurityTab,
   RbacTab,
   UsersAndShopsTab,
 } from './components/OperationsTabs';
+import { DynamicIconsTab } from './components/DynamicIconsTab';
+import { BannerAndSliderTab } from './components/BannerAndSliderManager';
+import {
+  AdsAndCampaignsTab,
+  MediaAnalyticsPanel,
+  MediaLibraryEnhancedTab,
+} from './components/MarketingMediaAnalyticsTabs';
 
 type Tab =
   | 'overview'
@@ -53,6 +58,7 @@ type Tab =
   | 'pages'
   | 'ads'
   | 'banners'
+  | 'icons'
   | 'themes'
   | 'navigation'
   | 'features'
@@ -85,8 +91,9 @@ const NAV_ITEMS: NavDef[] = [
   { id: 'navigation', label: 'Navigation Manager', group: 'App Studio', icon: <Navigation size={16} /> },
   { id: 'features', label: 'Feature Control Center', group: 'App Studio', icon: <Flag size={16} /> },
 
-  { id: 'ads', label: 'Ads & Placements', group: 'Growth & CMS', icon: <Megaphone size={16} /> },
-  { id: 'banners', label: 'Banner CMS', group: 'Growth & CMS', icon: <Image size={16} /> },
+  { id: 'ads', label: 'Ads, Placements & Campaigns', group: 'Growth & CMS', icon: <Megaphone size={16} /> },
+  { id: 'banners', label: 'Banners & Home Slider', group: 'Growth & CMS', icon: <Image size={16} /> },
+  { id: 'icons', label: 'Dynamic GIF Icons', group: 'Growth & CMS', icon: <Sparkles size={16} /> },
   { id: 'notifications', label: 'Notifications', group: 'Growth & CMS', icon: <Bell size={16} /> },
   { id: 'cms', label: 'Multi-Language CMS', group: 'Growth & CMS', icon: <FileText size={16} /> },
   { id: 'media', label: 'Media Library (S3)', group: 'Growth & CMS', icon: <Image size={16} /> },
@@ -135,6 +142,11 @@ export function App() {
   const [pages, setPages] = useState<Rec[]>([]);
   const [ads, setAds] = useState<Rec[]>([]);
   const [placements, setPlacements] = useState<Rec[]>([]);
+  const [campaigns, setCampaigns] = useState<Rec[]>([]);
+  const [masterAdEnabled, setMasterAdEnabled] = useState(true);
+  const [sliderConfig, setSliderConfig] = useState<Rec>({});
+  const [dynamicIcons, setDynamicIcons] = useState<Rec[]>([]);
+  const [globalAnimatedIconsEnabled, setGlobalAnimatedIconsEnabled] = useState(true);
   const [banners, setBanners] = useState<Rec[]>([]);
   const [themes, setThemes] = useState<Rec[]>([]);
   const [features, setFeatures] = useState<Rec[]>([]);
@@ -247,6 +259,10 @@ export function App() {
         sec,
         bk,
         al,
+        cpList,
+        masSw,
+        slCfg,
+        dynIc,
       ] = await Promise.all([
         apiFetch<Rec>('/admin/overview', {}, tok),
         safe(apiFetch<Rec>(`/admin/analytics?days=${analyticsDays}`, {}, tok), {}),
@@ -279,6 +295,13 @@ export function App() {
         safe(apiFetch<Rec>('/admin/security/summary', {}, tok), {}),
         safe(apiFetch<Rec>('/admin/backups/status', {}, tok), {}),
         safe(apiFetch<Rec[]>('/admin/audit-logs', {}, tok), []),
+        safe(apiFetch<Rec[]>('/admin/campaigns', {}, tok), []),
+        safe(apiFetch<{ enabled?: boolean }>('/admin/ads/master-switch', {}, tok), { enabled: true }),
+        safe(apiFetch<Rec>('/admin/banners/slider-config', {}, tok), {}),
+        safe(apiFetch<{ icons: Rec[]; globalAnimatedIconsEnabled?: boolean }>('/admin/icons', {}, tok), {
+          icons: [],
+          globalAnimatedIconsEnabled: true,
+        }),
       ]);
 
       setOverview(ov);
@@ -288,6 +311,11 @@ export function App() {
       setRemoteConfig((rc.currentPublished?.configJson ?? rc.revisions?.[0]?.configJson ?? rc.defaultConfig ?? {}) as Rec);
       setPages(pg);
       setAds(ad);
+      setCampaigns(cpList);
+      setMasterAdEnabled(masSw.enabled !== false);
+      setSliderConfig(slCfg);
+      setDynamicIcons(dynIc.icons ?? []);
+      setGlobalAnimatedIconsEnabled(dynIc.globalAnimatedIconsEnabled !== false);
       setPlacements(pl);
       setBanners(bn);
       setThemes(th);
@@ -719,14 +747,49 @@ export function App() {
                   </table>
                 </div>
               </div>
+
+              <MediaAnalyticsPanel token={session.accessToken} />
             </div>
           );
         })()}
 
         {tab === 'ui-builder' && <UiControlCenterTab {...studioProps} />}
         {tab === 'pages' && <PageBuilderTab {...studioProps} />}
-        {tab === 'ads' && <AdsManagerTab {...studioProps} />}
-        {tab === 'banners' && <BannersTab {...studioProps} />}
+        {tab === 'ads' && (
+          <AdsAndCampaignsTab
+            token={session.accessToken}
+            ads={ads}
+            placements={placements}
+            campaigns={campaigns}
+            masterAdEnabled={masterAdEnabled}
+            themes={themes}
+            remoteConfig={remoteConfig}
+            onReload={loadAll}
+            onToast={showToast}
+            onConfirm={askConfirm}
+          />
+        )}
+        {tab === 'banners' && (
+          <BannerAndSliderTab
+            token={session.accessToken}
+            banners={banners}
+            campaigns={campaigns}
+            sliderConfig={sliderConfig}
+            onReload={loadAll}
+            onToast={showToast}
+            onConfirm={askConfirm}
+          />
+        )}
+        {tab === 'icons' && (
+          <DynamicIconsTab
+            token={session.accessToken}
+            icons={dynamicIcons}
+            globalAnimatedIconsEnabled={globalAnimatedIconsEnabled}
+            onReload={loadAll}
+            onToast={showToast}
+            onConfirm={askConfirm}
+          />
+        )}
         {tab === 'themes' && <ThemeStudioTab {...studioProps} />}
         {(tab === 'navigation' || tab === 'features') && <NavigationAndFeaturesTab {...studioProps} />}
 
@@ -734,7 +797,7 @@ export function App() {
         {tab === 'rbac' && <RbacTab {...opsProps} />}
         {tab === 'monetization' && <MonetizationTab {...opsProps} />}
         {(tab === 'notifications' || tab === 'cms') && <NotificationsAndCmsTab {...opsProps} />}
-        {tab === 'media' && <MediaLibraryTab {...opsProps} />}
+        {tab === 'media' && <MediaLibraryEnhancedTab {...opsProps} />}
         {(tab === 'releases' || tab === 'whatsapp' || tab === 'support' || tab === 'security' || tab === 'backups') && (
           <OpsAndSecurityTab {...opsProps} subTab={tab} />
         )}

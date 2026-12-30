@@ -9,7 +9,7 @@ import { AppModule } from './app.module';
 export function configureApp(app: INestApplication, config: ConfigService) {
   app.setGlobalPrefix('api/v1');
   if ('useBodyParser' in app && typeof (app as NestExpressApplication).useBodyParser === 'function') {
-    (app as NestExpressApplication).useBodyParser('json', { limit: '8mb' });
+    (app as NestExpressApplication).useBodyParser('json', { limit: '16mb' });
   }
   app.use(helmet());
   app.useGlobalPipes(

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -18,6 +19,7 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import {
   IsArray,
@@ -188,6 +190,18 @@ export class UpsertPageDto {
 }
 
 export class UpsertAdCampaignDto {
+  @IsOptional()
+  @IsString()
+  campaignId?: string | null;
+
+  @IsOptional()
+  @IsEnum(['INTERNAL', 'THIRD_PARTY'])
+  sourceType?: string;
+
+  @IsOptional()
+  @IsEnum(['IMAGE', 'GIF', 'WEBP', 'MP4', 'NATIVE_CARD', 'HORIZONTAL_BANNER', 'COMPACT_CARD', 'FULL_WIDTH'])
+  format?: string;
+
   @IsString()
   title: string;
 
@@ -200,12 +214,16 @@ export class UpsertAdCampaignDto {
   ctaLabel?: string;
 
   @IsOptional()
-  @IsEnum(['IMAGE', 'VIDEO', 'NATIVE'])
+  @IsEnum(['IMAGE', 'GIF', 'WEBP', 'VIDEO', 'NATIVE'])
   creativeType?: string;
 
   @IsOptional()
   @IsString()
   creativeUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  fallbackImageUrl?: string;
 
   @IsOptional()
   @IsEnum(['INTERNAL', 'URL', 'REMOTE_PAGE'])
@@ -246,6 +264,28 @@ export class UpsertAdCampaignDto {
   perUserLimit?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(0)
+  cooldownSeconds?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  repeatAfterScroll?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  dismissible?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  rememberDismissed?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxTotalImpressions?: number | null;
+
+  @IsOptional()
   @IsEnum(['A', 'B'])
   abVariant?: string;
 
@@ -275,6 +315,10 @@ export class UpsertAdPlacementDto {
 
   @IsOptional()
   @IsInt()
+  displayOrder?: number;
+
+  @IsOptional()
+  @IsInt()
   widthDp?: number;
 
   @IsOptional()
@@ -286,12 +330,138 @@ export class UpsertAdPlacementDto {
   frequencySeconds?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxImpressions?: number | null;
+
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string;
+
+  @IsOptional()
+  @IsArray()
+  targetSegmentsJson?: string[];
+
+  @IsOptional()
+  @IsString()
+  backgroundHex?: string;
+
+  @IsOptional()
+  @IsString()
+  borderHex?: string;
+
+  @IsOptional()
+  @IsInt()
+  borderRadius?: number;
+
+  @IsOptional()
   @IsString()
   campaignId?: string | null;
 
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+}
+
+export class UpsertMarketingCampaignDto {
+  @IsString()
+  @MinLength(2)
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsEnum(['DRAFT', 'ACTIVE', 'PAUSED', 'SCHEDULED', 'ARCHIVED'])
+  status?: string;
+
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string;
+
+  @IsOptional()
+  @IsArray()
+  targetPlansJson?: string[];
+
+  @IsOptional()
+  @IsArray()
+  targetLanguagesJson?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  abTestingEnabled?: boolean;
+}
+
+export class MasterAdSwitchDto {
+  @IsBoolean()
+  enabled: boolean;
+}
+
+export class UpsertDynamicIconDto {
+  @IsOptional()
+  @IsString()
+  assetId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  mediaUrl?: string;
+
+  @IsOptional()
+  @IsEnum(['DEFAULT', 'PNG', 'WEBP', 'GIF'])
+  mediaType?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(16)
+  @Max(96)
+  widthDp?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(16)
+  @Max(96)
+  heightDp?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0.25)
+  @Max(3.0)
+  animationSpeed?: number;
+
+  @IsOptional()
+  @IsEnum(['CONTAIN', 'COVER', 'CIRCLE'])
+  displayMode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  animationEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sizeBytes?: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class ToggleGlobalIconAnimDto {
+  @IsBoolean()
+  enabled: boolean;
 }
 
 export class UpsertThemeDto {
@@ -678,14 +848,14 @@ export class AdminPresignMediaDto {
 }
 
 export class UploadBase64MediaDto {
-  @IsEnum(['NOTIFICATION_IMAGE', 'LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON'])
+  @IsEnum(['NOTIFICATION_IMAGE', 'LOGO', 'BANNER', 'AD_CREATIVE', 'BACKGROUND', 'ICON', 'VIDEO'])
   category: string;
 
   @IsString()
   @MinLength(1)
   fileName: string;
 
-  @IsEnum(['image/jpeg', 'image/png', 'image/webp'])
+  @IsEnum(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4'])
   contentType: string;
 
   @IsString()
@@ -693,8 +863,32 @@ export class UploadBase64MediaDto {
   base64Data: string;
 
   @IsOptional()
+  @IsInt()
+  widthPx?: number;
+
+  @IsOptional()
+  @IsInt()
+  heightPx?: number;
+
+  @IsOptional()
+  @IsInt()
+  durationMs?: number;
+
+  @IsOptional()
   @IsArray()
   tags?: string[];
+}
+
+export class RenameMediaDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  fileName?: string;
 }
 
 export class ValidateImageUrlDto {
@@ -719,6 +913,22 @@ export class ConfirmMediaDto {
   @IsOptional()
   @IsInt()
   sizeBytes?: number;
+
+  @IsOptional()
+  @IsInt()
+  widthPx?: number;
+
+  @IsOptional()
+  @IsInt()
+  heightPx?: number;
+
+  @IsOptional()
+  @IsInt()
+  durationMs?: number;
+
+  @IsOptional()
+  @IsString()
+  sha256?: string;
 
   @IsOptional()
   @IsArray()
@@ -1183,12 +1393,19 @@ export class AdminControlService {
     if (dto.creativeUrl && dto.creativeUrl.trim() && !dto.creativeUrl.trim().startsWith('https://')) {
       throw new BadRequestException('Ad creativeUrl must use HTTPS.');
     }
+    if (dto.fallbackImageUrl && dto.fallbackImageUrl.trim() && !dto.fallbackImageUrl.trim().startsWith('https://')) {
+      throw new BadRequestException('Ad fallbackImageUrl must use HTTPS.');
+    }
     const data = {
+      campaignId: dto.campaignId !== undefined ? (dto.campaignId || null) : undefined,
+      sourceType: dto.sourceType ?? 'INTERNAL',
+      format: dto.format ?? 'NATIVE_CARD',
       title: dto.title.trim(),
       description: dto.description ?? '',
       ctaLabel: dto.ctaLabel ?? 'Learn More',
       creativeType: dto.creativeType ?? 'IMAGE',
       creativeUrl: dto.creativeUrl ?? '',
+      fallbackImageUrl: dto.fallbackImageUrl?.trim() || null,
       destinationType: dto.destinationType ?? 'INTERNAL',
       destinationTarget: dto.destinationTarget ?? '',
       targetScreensJson: (dto.targetScreensJson ?? ['home']) as never,
@@ -1198,6 +1415,11 @@ export class AdminControlService {
       priority: dto.priority ?? 10,
       frequencyCap: dto.frequencyCap ?? 5,
       perUserLimit: dto.perUserLimit ?? 20,
+      cooldownSeconds: dto.cooldownSeconds ?? 0,
+      repeatAfterScroll: dto.repeatAfterScroll ?? false,
+      dismissible: dto.dismissible ?? true,
+      rememberDismissed: dto.rememberDismissed ?? true,
+      maxTotalImpressions: dto.maxTotalImpressions ?? null,
       abVariant: dto.abVariant ?? 'A',
       status: dto.status ?? 'ACTIVE',
       startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
@@ -1219,7 +1441,7 @@ export class AdminControlService {
   }
 
   listPlacements() {
-    return this.prisma.adPlacement.findMany({ include: { campaign: true }, orderBy: { slotKey: 'asc' } });
+    return this.prisma.adPlacement.findMany({ include: { campaign: true }, orderBy: [{ displayOrder: 'asc' }, { slotKey: 'asc' }] });
   }
 
   async upsertPlacement(actorId: string, dto: UpsertAdPlacementDto) {
@@ -1232,9 +1454,17 @@ export class AdminControlService {
       update: {
         screenKey: cleanScreen,
         position: dto.position ?? 'TOP',
+        displayOrder: dto.displayOrder ?? 10,
         widthDp: dto.widthDp ?? 360,
         heightDp: dto.heightDp ?? 112,
         frequencySeconds: dto.frequencySeconds ?? 30,
+        maxImpressions: dto.maxImpressions ?? null,
+        startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+        endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+        targetSegmentsJson: (dto.targetSegmentsJson ?? []) as never,
+        backgroundHex: dto.backgroundHex?.trim() ?? '',
+        borderHex: dto.borderHex?.trim() ?? '',
+        borderRadius: dto.borderRadius ?? 18,
         campaignId: dto.campaignId || null,
         enabled: dto.enabled ?? true,
       },
@@ -1242,9 +1472,17 @@ export class AdminControlService {
         slotKey: dto.slotKey.trim(),
         screenKey: cleanScreen,
         position: dto.position ?? 'TOP',
+        displayOrder: dto.displayOrder ?? 10,
         widthDp: dto.widthDp ?? 360,
         heightDp: dto.heightDp ?? 112,
         frequencySeconds: dto.frequencySeconds ?? 30,
+        maxImpressions: dto.maxImpressions ?? null,
+        startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+        endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+        targetSegmentsJson: (dto.targetSegmentsJson ?? []) as never,
+        backgroundHex: dto.backgroundHex?.trim() ?? '',
+        borderHex: dto.borderHex?.trim() ?? '',
+        borderRadius: dto.borderRadius ?? 18,
         campaignId: dto.campaignId || null,
         enabled: dto.enabled ?? true,
       },
@@ -1259,6 +1497,338 @@ export class AdminControlService {
     await this.logAction(actorId, 'DELETE_AD_PLACEMENT', 'AdPlacement', id);
     this.remoteConfig.invalidateCache();
     return { deleted: true };
+  }
+
+  async getMasterAdSwitch() {
+    await this.remoteConfig.ensureSeedDefaults();
+    const flag = await this.prisma.featureFlag.findUnique({ where: { featureId: 'ads_system' } });
+    return { enabled: flag?.enabled !== false };
+  }
+
+  async setMasterAdSwitch(actorId: string, enabled: boolean) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const res = await this.prisma.featureFlag.upsert({
+      where: { featureId: 'ads_system' },
+      update: { enabled, status: enabled ? 'AVAILABLE' : 'DISABLED' },
+      create: {
+        featureId: 'ads_system',
+        featureName: 'Sponsored Placements',
+        category: 'GROWTH',
+        enabled,
+        status: enabled ? 'AVAILABLE' : 'DISABLED',
+      },
+    });
+    await this.logAction(actorId, 'MASTER_AD_SWITCH', 'FeatureFlag', 'ads_system', null, { enabled });
+    this.remoteConfig.invalidateCache();
+    return { enabled: res.enabled };
+  }
+
+  // ---------------- Marketing Campaigns ----------------
+  async listCampaigns() {
+    await this.remoteConfig.promoteScheduled();
+    const [campaigns, banners, ads] = await Promise.all([
+      this.prisma.marketingCampaign.findMany({ orderBy: { createdAt: 'desc' } }),
+      this.prisma.notificationBanner.findMany({ select: { id: true, title: true, campaignId: true, impressions: true, clicks: true, isActive: true } }),
+      this.prisma.adCampaign.findMany({ select: { id: true, title: true, campaignId: true, impressions: true, clicks: true, conversions: true, status: true } }),
+    ]);
+    return campaigns.map((c) => {
+      const cb = banners.filter((b) => b.campaignId === c.id);
+      const ca = ads.filter((a) => a.campaignId === c.id);
+      return {
+        ...c,
+        bannersCount: cb.length,
+        adsCount: ca.length,
+        totalImpressions: cb.reduce((s, x) => s + x.impressions, 0) + ca.reduce((s, x) => s + x.impressions, 0),
+        totalClicks: cb.reduce((s, x) => s + x.clicks, 0) + ca.reduce((s, x) => s + x.clicks, 0),
+        banners: cb,
+        ads: ca,
+      };
+    });
+  }
+
+  async upsertCampaign(actorId: string, dto: UpsertMarketingCampaignDto, id?: string) {
+    const data = {
+      name: dto.name.trim(),
+      description: dto.description ?? '',
+      status: dto.status ?? 'ACTIVE',
+      startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+      endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+      targetPlansJson: (dto.targetPlansJson ?? []) as never,
+      targetLanguagesJson: (dto.targetLanguagesJson ?? []) as never,
+      abTestingEnabled: dto.abTestingEnabled ?? false,
+    };
+    const row = id
+      ? await this.prisma.marketingCampaign.update({ where: { id }, data })
+      : await this.prisma.marketingCampaign.create({ data });
+    await this.logAction(actorId, id ? 'UPDATE_CAMPAIGN' : 'CREATE_CAMPAIGN', 'MarketingCampaign', row.id, null, { name: row.name, status: row.status });
+    this.remoteConfig.invalidateCache();
+    return row;
+  }
+
+  async setCampaignStatus(actorId: string, id: string, status: string) {
+    const row = await this.prisma.marketingCampaign.update({ where: { id }, data: { status } });
+    await this.logAction(actorId, 'STATUS_CAMPAIGN', 'MarketingCampaign', id, null, { status });
+    this.remoteConfig.invalidateCache();
+    return row;
+  }
+
+  async deleteCampaign(actorId: string, id: string) {
+    await this.prisma.$transaction([
+      this.prisma.notificationBanner.updateMany({ where: { campaignId: id }, data: { campaignId: null } }),
+      this.prisma.adCampaign.updateMany({ where: { campaignId: id }, data: { campaignId: null } }),
+      this.prisma.marketingCampaign.delete({ where: { id } }),
+    ]);
+    await this.logAction(actorId, 'DELETE_CAMPAIGN', 'MarketingCampaign', id);
+    this.remoteConfig.invalidateCache();
+    return { deleted: true };
+  }
+
+  // ---------------- Dynamic GIF Icon Manager ----------------
+  async listDynamicIcons() {
+    await this.remoteConfig.ensureSeedDefaults();
+    const [icons, pubRev] = await Promise.all([
+      this.prisma.dynamicIconConfig.findMany({ orderBy: [{ groupName: 'asc' }, { iconKey: 'asc' }] }),
+      this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } }),
+    ]);
+    const cfg = (pubRev?.configJson as Record<string, unknown> | undefined) ?? DEFAULT_REMOTE_CONFIG;
+    return {
+      globalAnimatedIconsEnabled: cfg.globalAnimatedIconsEnabled !== false,
+      icons,
+    };
+  }
+
+  async upsertDynamicIcon(actorId: string, iconKey: string, dto: UpsertDynamicIconDto) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const existing = await this.prisma.dynamicIconConfig.findUnique({ where: { iconKey } });
+    if (!existing) throw new NotFoundException(`Unknown iconKey: ${iconKey}`);
+    if (dto.mediaUrl && dto.mediaUrl.trim() && !dto.mediaUrl.trim().startsWith('https://')) {
+      throw new BadRequestException('Dynamic icon mediaUrl must use HTTPS.');
+    }
+    const nextVersion = existing.version + 1;
+    const nextMediaUrl = dto.mediaUrl !== undefined ? dto.mediaUrl.trim() : existing.mediaUrl;
+    const nextMediaType = dto.mediaType ?? (nextMediaUrl ? existing.mediaType : 'DEFAULT');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const icon = await tx.dynamicIconConfig.update({
+        where: { iconKey },
+        data: {
+          assetId: dto.assetId !== undefined ? dto.assetId : existing.assetId,
+          mediaUrl: nextMediaUrl,
+          mediaType: nextMediaType,
+          widthDp: dto.widthDp ?? existing.widthDp,
+          heightDp: dto.heightDp ?? existing.heightDp,
+          animationSpeed: dto.animationSpeed ?? existing.animationSpeed,
+          displayMode: dto.displayMode ?? existing.displayMode,
+          animationEnabled: dto.animationEnabled ?? existing.animationEnabled,
+          isActive: dto.isActive ?? existing.isActive,
+          sizeBytes: dto.sizeBytes ?? existing.sizeBytes,
+          version: nextVersion,
+        },
+      });
+      await tx.dynamicIconRevision.create({
+        data: {
+          iconKey,
+          version: nextVersion,
+          mediaUrl: icon.mediaUrl,
+          mediaType: icon.mediaType,
+          widthDp: icon.widthDp,
+          heightDp: icon.heightDp,
+          animationSpeed: icon.animationSpeed,
+          displayMode: icon.displayMode,
+          animationEnabled: icon.animationEnabled,
+          changedByUserId: actorId,
+          note: dto.note ?? `Updated icon v${nextVersion}`,
+        },
+      });
+      return icon;
+    });
+    await this.logAction(actorId, 'UPSERT_DYNAMIC_ICON', 'DynamicIconConfig', iconKey, null, {
+      mediaType: updated.mediaType,
+      version: nextVersion,
+      animationEnabled: updated.animationEnabled,
+    });
+    this.remoteConfig.invalidateCache();
+    return updated;
+  }
+
+  async restoreDynamicIcon(actorId: string, iconKey: string) {
+    const existing = await this.prisma.dynamicIconConfig.findUnique({ where: { iconKey } });
+    if (!existing) throw new NotFoundException(`Unknown iconKey: ${iconKey}`);
+    const nextVersion = existing.version + 1;
+    const restored = await this.prisma.$transaction(async (tx) => {
+      const icon = await tx.dynamicIconConfig.update({
+        where: { iconKey },
+        data: {
+          assetId: null,
+          mediaUrl: '',
+          mediaType: 'DEFAULT',
+          animationEnabled: true,
+          isActive: true,
+          sizeBytes: 0,
+          version: nextVersion,
+        },
+      });
+      await tx.dynamicIconRevision.create({
+        data: {
+          iconKey,
+          version: nextVersion,
+          mediaUrl: '',
+          mediaType: 'DEFAULT',
+          widthDp: icon.widthDp,
+          heightDp: icon.heightDp,
+          animationSpeed: icon.animationSpeed,
+          displayMode: icon.displayMode,
+          animationEnabled: true,
+          changedByUserId: actorId,
+          note: 'Restored original app icon',
+        },
+      });
+      return icon;
+    });
+    await this.logAction(actorId, 'RESTORE_DYNAMIC_ICON', 'DynamicIconConfig', iconKey);
+    this.remoteConfig.invalidateCache();
+    return restored;
+  }
+
+  listDynamicIconHistory(iconKey: string) {
+    return this.prisma.dynamicIconRevision.findMany({
+      where: { iconKey },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+  }
+
+  async setGlobalAnimatedIcons(actorId: string, enabled: boolean) {
+    await this.remoteConfig.ensureSeedDefaults();
+    const pub = await this.prisma.remoteConfigRevision.findFirst({ where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' } });
+    const maxRow = await this.prisma.remoteConfigRevision.findFirst({ orderBy: { version: 'desc' } });
+    const baseCfg = ((pub?.configJson as Record<string, unknown> | undefined) ?? DEFAULT_REMOTE_CONFIG);
+    const nextCfg = { ...baseCfg, globalAnimatedIconsEnabled: enabled };
+    const nextVer = (maxRow?.version ?? 0) + 1;
+    await this.prisma.$transaction([
+      this.prisma.remoteConfigRevision.updateMany({ where: { status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } }),
+      this.prisma.remoteConfigRevision.create({
+        data: {
+          version: nextVer,
+          status: 'PUBLISHED',
+          note: `Global animated icons ${enabled ? 'enabled' : 'disabled'}`,
+          configJson: nextCfg as never,
+          publishedAt: new Date(),
+          publishedByUserId: actorId,
+        },
+      }),
+    ]);
+    await this.logAction(actorId, 'GLOBAL_ANIMATED_ICONS', 'RemoteConfigRevision', String(nextVer), null, { enabled });
+    this.remoteConfig.invalidateCache();
+    return { globalAnimatedIconsEnabled: enabled };
+  }
+
+  // ---------------- Date-Range Media Analytics (Today / 7d / 30d / Custom) ----------------
+  async getMediaAnalytics(from?: string, to?: string) {
+    const today = new Date().toISOString().slice(0, 10);
+    const fromKey = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : new Date(Date.now() - 29 * 86400_000).toISOString().slice(0, 10);
+    const toKey = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : today;
+
+    const [stats, banners, ads, placements, campaigns] = await Promise.all([
+      this.prisma.remoteMediaDailyStat.findMany({
+        where: { dayKey: { gte: fromKey, lte: toKey } },
+        orderBy: { dayKey: 'asc' },
+      }),
+      this.prisma.notificationBanner.findMany({ select: { id: true, title: true, placement: true, mediaType: true, impressions: true, clicks: true, mediaErrors: true } }),
+      this.prisma.adCampaign.findMany({ select: { id: true, title: true, format: true, sourceType: true, impressions: true, clicks: true, conversions: true, dismissals: true, mediaErrors: true } }),
+      this.prisma.adPlacement.findMany({ select: { slotKey: true, screenKey: true, position: true, enabled: true } }),
+      this.prisma.marketingCampaign.findMany({ select: { id: true, name: true, status: true } }),
+    ]);
+
+    const bannerMap = new Map(banners.map((b) => [b.id, b]));
+    const adMap = new Map(ads.map((a) => [a.id, a]));
+    const campMap = new Map(campaigns.map((c) => [c.id, c]));
+
+    const byDay = new Map<string, { dayKey: string; bannerImpressions: number; bannerClicks: number; adImpressions: number; adClicks: number; mediaErrors: number }>();
+    const perTarget = new Map<string, { kind: string; targetId: string; title: string; placementKey: string; impressions: number; uniqueApprox: number; clicks: number; conversions: number; dismissals: number; mediaErrors: number }>();
+
+    let totalBannerImp = 0;
+    let totalBannerClicks = 0;
+    let totalAdImp = 0;
+    let totalAdClicks = 0;
+    let totalMediaErrors = 0;
+    let totalIconErrors = 0;
+
+    for (const row of stats) {
+      const d = byDay.get(row.dayKey) ?? { dayKey: row.dayKey, bannerImpressions: 0, bannerClicks: 0, adImpressions: 0, adClicks: 0, mediaErrors: 0 };
+      if (row.kind === 'banner') {
+        d.bannerImpressions += row.impressions;
+        d.bannerClicks += row.clicks;
+        totalBannerImp += row.impressions;
+        totalBannerClicks += row.clicks;
+      } else if (row.kind === 'ad') {
+        d.adImpressions += row.impressions;
+        d.adClicks += row.clicks;
+        totalAdImp += row.impressions;
+        totalAdClicks += row.clicks;
+      } else if (row.kind === 'icon') {
+        totalIconErrors += row.mediaErrors;
+      }
+      d.mediaErrors += row.mediaErrors;
+      totalMediaErrors += row.mediaErrors;
+      byDay.set(row.dayKey, d);
+
+      const tKey = `${row.kind}:${row.targetId}:${row.placementKey}`;
+      const label = row.kind === 'banner'
+        ? (bannerMap.get(row.targetId)?.title ?? row.targetId)
+        : row.kind === 'ad'
+          ? (adMap.get(row.targetId)?.title ?? row.targetId)
+          : row.targetId;
+      const cur = perTarget.get(tKey) ?? {
+        kind: row.kind,
+        targetId: row.targetId,
+        title: label,
+        placementKey: row.placementKey,
+        impressions: 0,
+        uniqueApprox: 0,
+        clicks: 0,
+        conversions: 0,
+        dismissals: 0,
+        mediaErrors: 0,
+      };
+      cur.impressions += row.impressions;
+      cur.uniqueApprox += row.uniqueApprox;
+      cur.clicks += row.clicks;
+      cur.conversions += row.conversions;
+      cur.dismissals += row.dismissals;
+      cur.mediaErrors += row.mediaErrors;
+      perTarget.set(tKey, cur);
+    }
+
+    const perCampaign = campaigns.map((c) => {
+      const cStats = stats.filter((s) => s.campaignId === c.id);
+      const imp = cStats.reduce((s, r) => s + r.impressions, 0);
+      const clk = cStats.reduce((s, r) => s + r.clicks, 0);
+      const err = cStats.reduce((s, r) => s + r.mediaErrors, 0);
+      return { id: c.id, name: c.name, status: c.status, impressions: imp, clicks: clk, ctrPercent: imp > 0 ? Number(((clk / imp) * 100).toFixed(2)) : 0, mediaErrors: err };
+    });
+
+    return {
+      range: { from: fromKey, to: toKey },
+      summary: {
+        bannerImpressions: totalBannerImp,
+        bannerClicks: totalBannerClicks,
+        bannerCtrPercent: totalBannerImp > 0 ? Number(((totalBannerClicks / totalBannerImp) * 100).toFixed(2)) : 0,
+        adImpressions: totalAdImp,
+        adClicks: totalAdClicks,
+        adCtrPercent: totalAdImp > 0 ? Number(((totalAdClicks / totalAdImp) * 100).toFixed(2)) : 0,
+        mediaErrors: totalMediaErrors,
+        iconErrors: totalIconErrors,
+      },
+      dailySeries: Array.from(byDay.values()),
+      breakdown: Array.from(perTarget.values()).sort((a, b) => b.impressions - a.impressions),
+      campaigns: perCampaign,
+      placementsCount: placements.length,
+      lifetimeTotals: {
+        banners,
+        ads,
+      },
+      campaignLookupCount: campMap.size,
+    };
   }
 
   // ---------------- Theme Studio ----------------
@@ -1908,7 +2478,7 @@ export class AdminControlService {
 
   // ---------------- Admin Media Library (Private S3 + Safe Public HTTPS Proxy) ----------------
   private buildPublicMediaUrl(id: string, fileName: string, category: string, reqHost?: string): string {
-    if (!['NOTIFICATION_IMAGE', 'BANNER', 'AD_CREATIVE', 'LOGO', 'BACKGROUND', 'ICON'].includes(category)) {
+    if (!['NOTIFICATION_IMAGE', 'BANNER', 'AD_CREATIVE', 'LOGO', 'BACKGROUND', 'ICON', 'VIDEO'].includes(category)) {
       return '';
     }
     const configured = (this.config.get<string>('PUBLIC_API_BASE_URL') ?? '').trim().replace(/\/+$/, '');
@@ -1920,14 +2490,17 @@ export class AdminControlService {
         : reqHost && !reqHost.includes('127.0.0.1') && !reqHost.includes('localhost')
           ? `https://${reqHost}/api/v1`
           : `http://${reqHost || '127.0.0.1:3000'}/api/v1`);
-    const extMatch = fileName.toLowerCase().match(/\.(jpg|jpeg|png|webp)$/);
+    const extMatch = fileName.toLowerCase().match(/\.(jpg|jpeg|png|webp|gif|mp4)$/);
     const ext = extMatch ? `.${extMatch[1]}` : '.png';
     return `${apiBase}/public/media/${id}${ext}`;
   }
 
-  private assertImageMagicBytes(buf: Buffer, contentType: string) {
-    if (buf.length < 12) throw new BadRequestException('Image file is corrupted or too small.');
-    if (buf.length > 5 * 1024 * 1024) throw new BadRequestException('Image exceeds 5 MB maximum upload limit.');
+  private assertMediaMagicBytes(buf: Buffer, contentType: string) {
+    if (buf.length < 12) throw new BadRequestException('Media file is corrupted or too small.');
+    const maxBytes = contentType === 'video/mp4' ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (buf.length > maxBytes) {
+      throw new BadRequestException(`File exceeds maximum upload limit (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+    }
     if (contentType === 'image/jpeg') {
       if (buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) {
         throw new BadRequestException('File bytes do not match JPEG format.');
@@ -1940,19 +2513,70 @@ export class AdminControlService {
       if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
         throw new BadRequestException('File bytes do not match WEBP format.');
       }
+    } else if (contentType === 'image/gif') {
+      const hdr = buf.toString('ascii', 0, 6);
+      if (hdr !== 'GIF87a' && hdr !== 'GIF89a') {
+        throw new BadRequestException('File bytes do not match GIF format.');
+      }
+    } else if (contentType === 'video/mp4') {
+      const box = buf.toString('ascii', 4, 8);
+      if (box !== 'ftyp') {
+        throw new BadRequestException('File bytes do not match MP4 container format.');
+      }
     }
   }
 
+  private async findAssetUsagesMap() {
+    const [banners, ads, icons, notifs] = await Promise.all([
+      this.prisma.notificationBanner.findMany({ select: { id: true, title: true, imageUrl: true, fallbackImageUrl: true } }),
+      this.prisma.adCampaign.findMany({ select: { id: true, title: true, creativeUrl: true, fallbackImageUrl: true } }),
+      this.prisma.dynamicIconConfig.findMany({ select: { iconKey: true, label: true, assetId: true, mediaUrl: true } }),
+      this.prisma.adminNotification.findMany({ select: { id: true, title: true, imageUrl: true }, take: 200 }),
+    ]);
+    return (assetId: string): string[] => {
+      const used: string[] = [];
+      for (const b of banners) {
+        if ((b.imageUrl && b.imageUrl.includes(assetId)) || (b.fallbackImageUrl && b.fallbackImageUrl.includes(assetId))) {
+          used.push(`Banner: ${b.title}`);
+        }
+      }
+      for (const a of ads) {
+        if ((a.creativeUrl && a.creativeUrl.includes(assetId)) || (a.fallbackImageUrl && a.fallbackImageUrl.includes(assetId))) {
+          used.push(`Ad: ${a.title}`);
+        }
+      }
+      for (const ic of icons) {
+        if (ic.assetId === assetId || (ic.mediaUrl && ic.mediaUrl.includes(assetId))) {
+          used.push(`Icon: ${ic.label}`);
+        }
+      }
+      for (const n of notifs) {
+        if (n.imageUrl && n.imageUrl.includes(assetId)) {
+          used.push(`Push: ${n.title}`);
+        }
+      }
+      return used;
+    };
+  }
+
   async listMedia(category?: string, reqHost?: string) {
-    const rows = await this.prisma.mediaAsset.findMany({
-      where: category ? { category } : {},
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+    const [rows, getUsedBy] = await Promise.all([
+      this.prisma.mediaAsset.findMany({
+        where: category ? { category } : {},
+        orderBy: { createdAt: 'desc' },
+        take: 250,
+      }),
+      this.findAssetUsagesMap(),
+    ]);
+    return rows.map((r) => {
+      const usedBy = getUsedBy(r.id);
+      return {
+        ...r,
+        publicUrl: this.buildPublicMediaUrl(r.id, r.fileName, r.category, reqHost),
+        usageCount: usedBy.length,
+        usedBy,
+      };
     });
-    return rows.map((r) => ({
-      ...r,
-      publicUrl: this.buildPublicMediaUrl(r.id, r.fileName, r.category, reqHost),
-    }));
   }
 
   async presignAdminMediaUpload(dto: AdminPresignMediaDto) {
@@ -1967,14 +2591,22 @@ export class AdminControlService {
   }
 
   async confirmMediaUpload(actorId: string, dto: ConfirmMediaDto, reqHost?: string) {
+    const duplicate = dto.sha256
+      ? await this.prisma.mediaAsset.findFirst({ where: { sha256: dto.sha256 } })
+      : null;
     const asset = await this.prisma.mediaAsset.create({
       data: {
         key: dto.key,
         bucket: this.bucket || 'local',
         fileName: dto.fileName,
+        title: dto.fileName,
         category: dto.category,
         contentType: dto.contentType,
         sizeBytes: dto.sizeBytes ?? 0,
+        widthPx: dto.widthPx ?? null,
+        heightPx: dto.heightPx ?? null,
+        durationMs: dto.durationMs ?? null,
+        sha256: dto.sha256 ?? '',
         tagsJson: (dto.tags ?? []) as never,
         uploadedByUserId: actorId,
       },
@@ -1982,7 +2614,12 @@ export class AdminControlService {
     const publicUrl = this.buildPublicMediaUrl(asset.id, asset.fileName, asset.category, reqHost);
     const downloadUrl = this.bucket ? await this.signer.getDownloadUrl(this.bucket, dto.key) : '';
     await this.logAction(actorId, 'UPLOAD_MEDIA_ASSET', 'MediaAsset', asset.id, null, { key: dto.key, category: dto.category });
-    return { ...asset, publicUrl, downloadUrl };
+    return {
+      ...asset,
+      publicUrl,
+      downloadUrl,
+      duplicateWarning: duplicate ? `Identical file already exists (${duplicate.fileName}). Saved cleanly without removing existing.` : null,
+    };
   }
 
   async uploadBase64Media(actorId: string, dto: UploadBase64MediaDto, reqHost?: string) {
@@ -1991,9 +2628,11 @@ export class AdminControlService {
     }
     const stripped = dto.base64Data.includes(',') ? dto.base64Data.split(',').pop() ?? '' : dto.base64Data;
     const buf = Buffer.from(stripped.trim(), 'base64');
-    this.assertImageMagicBytes(buf, dto.contentType);
+    this.assertMediaMagicBytes(buf, dto.contentType);
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    const duplicate = await this.prisma.mediaAsset.findFirst({ where: { sha256 } });
 
-    const clean = dto.fileName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'image.png';
+    const clean = dto.fileName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'media.bin';
     const key = `admin-media/${dto.category.toLowerCase()}/${Date.now()}_${clean}`;
     await this.signer.putObjectBytes(this.bucket, key, buf, dto.contentType);
 
@@ -2002,9 +2641,14 @@ export class AdminControlService {
         key,
         bucket: this.bucket,
         fileName: clean,
+        title: clean,
         category: dto.category,
         contentType: dto.contentType,
         sizeBytes: buf.length,
+        widthPx: dto.widthPx ?? null,
+        heightPx: dto.heightPx ?? null,
+        durationMs: dto.durationMs ?? null,
+        sha256,
         tagsJson: (dto.tags ?? []) as never,
         uploadedByUserId: actorId,
       },
@@ -2016,7 +2660,56 @@ export class AdminControlService {
       category: dto.category,
       sizeBytes: buf.length,
     });
-    return { ...asset, publicUrl, downloadUrl };
+    return {
+      ...asset,
+      publicUrl,
+      downloadUrl,
+      duplicateWarning: duplicate ? `Identical file already exists (${duplicate.fileName}).` : null,
+    };
+  }
+
+  async renameMedia(actorId: string, id: string, dto: RenameMediaDto) {
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id },
+      data: {
+        ...(dto.title ? { title: dto.title.trim() } : {}),
+        ...(dto.fileName ? { fileName: dto.fileName.trim().replace(/[^A-Za-z0-9._-]/g, '_') } : {}),
+      },
+    });
+    await this.logAction(actorId, 'RENAME_MEDIA_ASSET', 'MediaAsset', id, null, { title: updated.title, fileName: updated.fileName });
+    return updated;
+  }
+
+  async replaceMediaBase64(actorId: string, id: string, dto: UploadBase64MediaDto, reqHost?: string) {
+    if (!this.bucket) throw new ServiceUnavailableException('AWS S3 storage is not configured (set S3_BUCKET).');
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    const stripped = dto.base64Data.includes(',') ? dto.base64Data.split(',').pop() ?? '' : dto.base64Data;
+    const buf = Buffer.from(stripped.trim(), 'base64');
+    this.assertMediaMagicBytes(buf, dto.contentType);
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+
+    await this.signer.putObjectBytes(this.bucket, asset.key, buf, dto.contentType);
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id },
+      data: {
+        fileName: dto.fileName.replace(/[^A-Za-z0-9._-]/g, '_') || asset.fileName,
+        contentType: dto.contentType,
+        sizeBytes: buf.length,
+        widthPx: dto.widthPx ?? asset.widthPx,
+        heightPx: dto.heightPx ?? asset.heightPx,
+        durationMs: dto.durationMs ?? asset.durationMs,
+        sha256,
+      },
+    });
+    this.remoteConfig.invalidateCache();
+    await this.logAction(actorId, 'REPLACE_MEDIA_ASSET', 'MediaAsset', id, null, { sizeBytes: buf.length });
+    return {
+      ...updated,
+      publicUrl: this.buildPublicMediaUrl(updated.id, updated.fileName, updated.category, reqHost),
+    };
   }
 
   async validateNotificationImageUrl(rawUrl: string) {
@@ -2075,6 +2768,11 @@ export class AdminControlService {
   async deleteMedia(actorId: string, id: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Media asset not found');
+    const getUsedBy = await this.findAssetUsagesMap();
+    const usedBy = getUsedBy(id);
+    if (usedBy.length > 0) {
+      throw new ConflictException(`Cannot delete asset in use by: ${usedBy.slice(0, 3).join(', ')}`);
+    }
     if (this.bucket && asset.bucket === this.bucket) {
       try {
         await this.signer.deleteObject(this.bucket, asset.key);
@@ -2195,6 +2893,77 @@ export class AdminControlController {
   @Delete('ad-placements/:id')
   deletePlacement(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.svc.deletePlacement(actor.userId, id);
+  }
+
+  @Get('ads/master-switch')
+  masterAdSwitch() {
+    return this.svc.getMasterAdSwitch();
+  }
+
+  @Post('ads/master-switch')
+  setMasterAdSwitch(@CurrentUser() actor: AuthenticatedUser, @Body() dto: MasterAdSwitchDto) {
+    return this.svc.setMasterAdSwitch(actor.userId, dto.enabled);
+  }
+
+  // Marketing Campaigns
+  @Get('campaigns')
+  campaigns() {
+    return this.svc.listCampaigns();
+  }
+
+  @Post('campaigns')
+  createCampaign(@CurrentUser() actor: AuthenticatedUser, @Body() dto: UpsertMarketingCampaignDto) {
+    return this.svc.upsertCampaign(actor.userId, dto);
+  }
+
+  @Put('campaigns/:id')
+  updateCampaign(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpsertMarketingCampaignDto) {
+    return this.svc.upsertCampaign(actor.userId, dto, id);
+  }
+
+  @Patch('campaigns/:id/status')
+  campaignStatus(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Query('status') status: string) {
+    return this.svc.setCampaignStatus(actor.userId, id, status || 'ACTIVE');
+  }
+
+  @Delete('campaigns/:id')
+  deleteCampaign(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.svc.deleteCampaign(actor.userId, id);
+  }
+
+  // Dynamic GIF Icon Manager
+  @Get('icons')
+  dynamicIcons() {
+    return this.svc.listDynamicIcons();
+  }
+
+  @Post('icons/global-animation')
+  setGlobalIconAnimation(@CurrentUser() actor: AuthenticatedUser, @Body() dto: ToggleGlobalIconAnimDto) {
+    return this.svc.setGlobalAnimatedIcons(actor.userId, dto.enabled);
+  }
+
+  @Put('icons/:iconKey')
+  upsertDynamicIcon(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('iconKey') iconKey: string,
+    @Body() dto: UpsertDynamicIconDto,
+  ) {
+    return this.svc.upsertDynamicIcon(actor.userId, iconKey, dto);
+  }
+
+  @Post('icons/:iconKey/restore')
+  restoreDynamicIcon(@CurrentUser() actor: AuthenticatedUser, @Param('iconKey') iconKey: string) {
+    return this.svc.restoreDynamicIcon(actor.userId, iconKey);
+  }
+
+  @Get('icons/:iconKey/history')
+  dynamicIconHistory(@Param('iconKey') iconKey: string) {
+    return this.svc.listDynamicIconHistory(iconKey);
+  }
+
+  @Get('media-analytics')
+  mediaAnalytics(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.svc.getMediaAnalytics(from, to);
   }
 
   // Themes
@@ -2488,6 +3257,21 @@ export class AdminControlController {
   @Post('media/:id/presign-download')
   presignDownload(@Param('id') id: string) {
     return this.svc.presignAdminMediaDownload(id);
+  }
+
+  @Patch('media/:id')
+  renameMedia(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string, @Body() dto: RenameMediaDto) {
+    return this.svc.renameMedia(actor.userId, id, dto);
+  }
+
+  @Post('media/:id/replace-base64')
+  replaceMediaBase64(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UploadBase64MediaDto,
+    @Req() req?: { headers?: Record<string, string> },
+  ) {
+    return this.svc.replaceMediaBase64(actor.userId, id, dto, req?.headers?.host);
   }
 
   @Delete('media/:id')

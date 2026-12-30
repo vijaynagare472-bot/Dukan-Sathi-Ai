@@ -1760,4 +1760,210 @@ describe('Dukan Sathi Production Backend (PostgreSQL Disposable DB)', () => {
     expect(textAudit.body[0].imageStatus).toBe('NONE');
     expect(textAudit.body[0].imageUrl).toBe('');
   });
+
+  test('9. Banner Slider, GIF/MP4 Media Safe-Delete, Campaigns, Master Ad Switch, Dynamic GIF Icons & Analytics', async () => {
+    const adminLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/google')
+      .send({ idToken: 'tok_owner_a' })
+      .expect(201);
+    const adminTok = adminLogin.body.accessToken as string;
+
+    // 1. Upload GIF & MP4 media assets and test duplicate warning + Range header playback
+    const gif1x1 = Buffer.from(
+      'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+      'base64',
+    );
+    const gifUp = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/upload-base64')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        category: 'ICON',
+        fileName: 'sparkle_icon.gif',
+        contentType: 'image/gif',
+        base64Data: gif1x1.toString('base64'),
+        widthPx: 36,
+        heightPx: 36,
+      })
+      .expect(201);
+    expect(gifUp.body.publicUrl).toContain(`/public/media/${gifUp.body.id}.gif`);
+
+    const mp4Fake = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypmp42', 'ascii'),
+      Buffer.from([0, 0, 0, 0, 0x6d, 0x70, 0x34, 0x32, 0x01, 0x02, 0x03, 0x04]),
+    ]);
+    const mp4Up = await request(app.getHttpServer())
+      .post('/api/v1/admin/media/upload-base64')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        category: 'VIDEO',
+        fileName: 'promo_video.mp4',
+        contentType: 'video/mp4',
+        base64Data: mp4Fake.toString('base64'),
+      })
+      .expect(201);
+    expect(mp4Up.body.publicUrl).toContain(`/public/media/${mp4Up.body.id}.mp4`);
+
+    // Public media serves MP4 with 206 Partial Content when Range header is provided
+    const rangeRes = await request(app.getHttpServer())
+      .get(`/api/v1/public/media/${mp4Up.body.id}.mp4`)
+      .set('Range', 'bytes=0-7')
+      .expect(206);
+    expect(rangeRes.headers['accept-ranges']).toBe('bytes');
+    expect(rangeRes.headers['content-range']).toMatch(/^bytes 0-7\/\d+$/);
+
+    // 2. Rename media asset cleanly
+    const renamed = await request(app.getHttpServer())
+      .patch(`/api/v1/admin/media/${gifUp.body.id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ title: 'Diwali Sparkle Icon' })
+      .expect(200);
+    expect(renamed.body.title).toBe('Diwali Sparkle Icon');
+
+    // 3. Assign GIF to Dynamic Icon Manager, verify bundle + history + restore
+    const prodGifUrl = `https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1/public/media/${gifUp.body.id}.gif`;
+    const prodMp4Url = `https://dukan-sathi-api.ds-worker-proxy.workers.dev/api/v1/public/media/${mp4Up.body.id}.mp4`;
+    await request(app.getHttpServer())
+      .put('/api/v1/admin/icons/tile_new_bill')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        assetId: gifUp.body.id,
+        mediaUrl: prodGifUrl,
+        mediaType: 'GIF',
+        widthDp: 36,
+        heightDp: 36,
+        animationEnabled: true,
+        displayMode: 'CIRCLE',
+        sizeBytes: gifUp.body.sizeBytes,
+      })
+      .expect(200);
+
+    const iconHist = await request(app.getHttpServer())
+      .get('/api/v1/admin/icons/tile_new_bill/history')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(iconHist.body.length).toBeGreaterThanOrEqual(1);
+
+    // Deleting GIF asset while referenced by DynamicIcon MUST fail with 409 Conflict
+    await request(app.getHttpServer())
+      .delete(`/api/v1/admin/media/${gifUp.body.id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(409);
+
+    // 4. Create Marketing Campaign, Banner, Reorder, Slider Config & MP4 Ad
+    const camp = await request(app.getHttpServer())
+      .post('/api/v1/admin/campaigns')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ name: 'Monsoon Mega Offer', description: 'Festive rollout', abTestingEnabled: true })
+      .expect(201);
+
+    const ban1 = await request(app.getHttpServer())
+      .post('/api/v1/admin/banners')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'First Slide',
+        body: 'Slide 1 body',
+        placement: 'HOME_CAROUSEL',
+        mediaType: 'MP4',
+        imageUrl: prodMp4Url,
+        ctaTarget: '/products',
+        campaignId: camp.body.id,
+        status: 'PUBLISHED',
+        isActive: true,
+      })
+      .expect(201);
+
+    const dup = await request(app.getHttpServer())
+      .post(`/api/v1/admin/banners/${ban1.body.id}/duplicate`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    expect(dup.body.status).toBe('DRAFT');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/banners/reorder')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ orderedIds: [ban1.body.id, dup.body.id] })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .put('/api/v1/admin/banners/slider-config')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ showHomeSlider: true, slideDurationMs: 3500, transitionAnimation: 'fade', heightDp: 130 })
+      .expect(200);
+
+    // 5. Public bundle contains sliderConfig, dynamicIcons, campaigns, and active banners
+    const pubBundle = await request(app.getHttpServer())
+      .get('/api/v1/remote-config/bundle?lang=en&plan=FREE')
+      .expect(200);
+    expect(pubBundle.body.sliderConfig.slideDurationMs).toBe(3500);
+    expect(pubBundle.body.sliderConfig.transitionAnimation).toBe('fade');
+    expect(pubBundle.body.dynamicIcons.some((ic: { iconKey: string; mediaType: string }) => ic.iconKey === 'tile_new_bill' && ic.mediaType === 'GIF')).toBe(true);
+    expect(pubBundle.body.banners.some((b: { id: string }) => b.id === ban1.body.id)).toBe(true);
+
+    // 6. Master Ad Switch toggles global ads visibility without deleting placement
+    const adRec = await request(app.getHttpServer())
+      .post('/api/v1/admin/ads')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({
+        title: 'Managed Home Ad',
+        description: 'Upgrade Pro',
+        format: 'HORIZONTAL_BANNER',
+        sourceType: 'INTERNAL',
+        cooldownSeconds: 60,
+        dismissible: true,
+        status: 'ACTIVE',
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ad-placements')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ slotKey: 'home_below_summary', screenKey: 'home', position: 'INLINE', campaignId: adRec.body.id, enabled: true })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ads/master-switch')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ enabled: false })
+      .expect(201);
+    const swState = await request(app.getHttpServer())
+      .get('/api/v1/admin/ads/master-switch')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(swState.body.enabled).toBe(false);
+
+    // Restore Master Switch back on
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/ads/master-switch')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ enabled: true })
+      .expect(201);
+
+    // 7. Record telemetry (impression, click, media_error) and verify Date-Range Media Analytics
+    await request(app.getHttpServer())
+      .post('/api/v1/remote-config/telemetry')
+      .send({ kind: 'banner', id: ban1.body.id, event: 'impression', placementKey: 'HOME_CAROUSEL', campaignId: camp.body.id })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/remote-config/telemetry')
+      .send({ kind: 'banner', id: ban1.body.id, event: 'media_error', placementKey: 'HOME_CAROUSEL', campaignId: camp.body.id })
+      .expect(201);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const mediaAnalytics = await request(app.getHttpServer())
+      .get(`/api/v1/admin/media-analytics?from=${todayStr}&to=${todayStr}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+    expect(mediaAnalytics.body.summary.bannerImpressions).toBeGreaterThanOrEqual(1);
+    expect(mediaAnalytics.body.summary.mediaErrors).toBeGreaterThanOrEqual(1);
+
+    // 8. Restore original icon unlinks GIF asset so delete now succeeds cleanly!
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/icons/tile_new_bill/restore')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/api/v1/admin/media/${gifUp.body.id}`)
+      .set('Authorization', `Bearer ${adminTok}`)
+      .expect(200);
+  });
 });
