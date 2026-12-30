@@ -89,10 +89,14 @@ model Business {
   ownerMobile  String?
   businessType String   @default("GENERAL") // GENERAL | HOTEL_RESTAURANT | KIRANA | ...
   gstin        String?
-  address      String?
-  city         String?
-  pinCode      String?
-  upiId        String?
+  address       String?
+  city          String?
+  districtName  String?
+  stateName     String?
+  villageName   String?
+  geoLocationId String?
+  pinCode       String?
+  upiId         String?
   stateCode    String? // for GST
   currency     String   @default("INR")
   isActive     Boolean  @default(true)
@@ -1524,4 +1528,379 @@ model AdminRoleAssignment {
 
   @@unique([userId, roleId])
   @@map("admin_role_assignments")
+}
+
+
+// ---------------- CITY-WISE ADVERTISEMENT AUCTION MARKETPLACE (v11) ----------------
+
+model GeoLocation {
+  id                     String   @id @default(cuid())
+  level                  String   @default("CITY") // STATE | DISTRICT | CITY | VILLAGE
+  country                String   @default("India")
+  state                  String
+  district               String
+  city                   String
+  village                String?
+  normalizedKey          String   @unique // e.g. city:maharashtra:ahilyanagar:sangamner
+  defaultSlotCapacity    Int      @default(50)
+  startingBid            Decimal  @default(500) @db.Decimal(12, 2)
+  minBidIncrement        Decimal  @default(50) @db.Decimal(12, 2)
+  villageAuctionsEnabled Boolean  @default(false)
+  isActive               Boolean  @default(true)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  auctions     AdAuction[]
+  ads          MarketplaceAd[]
+  slotRequests AdSlotRequest[]
+
+  @@index([level, state, district, city])
+  @@index([isActive, level])
+  @@map("geo_locations")
+}
+
+model AdPaymentGatewayConfig {
+  id                      String   @id @default("default")
+  mode                    String   @default("BOTH") // RAZORPAY_ONLY | UPI_ONLY | BOTH | DISABLED
+  razorpayEnabled         Boolean  @default(true)
+  razorpayKeyId           String?
+  upiEnabled              Boolean  @default(true)
+  upiId                   String   @default("")
+  upiPayeeName            String   @default("Dukan Sathi Marketplace")
+  upiQrUrl                String?
+  upiInstructions         String   @default("Pay via UPI and submit the 12-digit UTR/reference ID for verification.")
+  requireUpiScreenshot    Boolean  @default(true)
+  paymentDeadlineHours    Int      @default(24)
+  winnerConfirmHours      Int      @default(48)
+  allowedGeoLevelsJson    Json     @default("[\"STATE\",\"DISTRICT\",\"CITY\"]")
+  termsAndConditions      String   @default("Advertisements must comply with local laws and platform moderation rules.")
+  refundPolicy            String   @default("Duplicate slot bookings and cancelled auctions are refunded after verification.")
+  notificationCooldownSec Int      @default(120)
+  updatedByUserId         String?
+  updatedAt               DateTime @updatedAt
+
+  @@map("ad_payment_gateway_configs")
+}
+
+model AdAuction {
+  id                String    @id @default(cuid())
+  title             String
+  geoLocationId     String
+  geoLevel          String    @default("CITY") // STATE | DISTRICT | CITY | VILLAGE
+  normalizedGeoKey  String
+  roundNumber       Int       @default(1)
+  slotCapacity      Int       @default(50)
+  startingBid       Decimal   @db.Decimal(12, 2)
+  minBidIncrement   Decimal   @db.Decimal(12, 2)
+  adDurationDays    Int       @default(30)
+  lifecycleStatus   String    @default("DRAFT") // DRAFT | SCHEDULED | REGISTRATION_OPEN | BIDDING_LIVE | AUCTION_CLOSING | AUCTION_CLOSED | WINNER_VERIFICATION | PAYMENT_VERIFICATION | FINALIZED | CANCELLED
+  startsAt          DateTime
+  endsAt            DateTime
+  paymentDeadlineAt DateTime?
+  paymentRequired   Boolean   @default(true)
+  pausedAt          DateTime?
+  closedAt          DateTime?
+  cancelledReason   String?
+  createdByUserId   String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  geoLocation  GeoLocation          @relation(fields: [geoLocationId], references: [id])
+  ads          MarketplaceAd[]
+  bids         AdAuctionBid[]
+  reservations AdSlotReservation[]
+  slotRequests AdSlotRequest[]
+  transactions AdPaymentTransaction[]
+
+  @@index([normalizedGeoKey, lifecycleStatus])
+  @@index([geoLocationId, roundNumber])
+  @@index([lifecycleStatus, endsAt])
+  @@map("ad_auctions")
+}
+
+model MarketplaceAd {
+  id                     String    @id @default(cuid())
+  businessId             String
+  ownerUserId            String
+  auctionId              String
+  geoLocationId          String
+  geoLevel               String    @default("CITY")
+  normalizedGeoKey       String
+  state                  String
+  district               String
+  city                   String
+  village                String?
+  pinCode                String
+  businessName           String
+  businessCategory       String
+  businessDescription    String
+  ownerName              String
+  businessAddress        String
+  logoUrl                String?
+  coverImageUrl          String
+  bannerImageUrl         String?
+  mediaGalleryJson       Json      @default("[]")
+  videoUrlsJson          Json      @default("[]")
+  mobile                 String
+  whatsappNumber         String
+  email                  String?
+  website                String?
+  mapLink                String?
+  title                  String
+  offerHeadline          String
+  offerDescription       String
+  productDetails         String    @default("")
+  originalPrice          Decimal?  @db.Decimal(12, 2)
+  offerPrice             Decimal?  @db.Decimal(12, 2)
+  discountPercent        Int?
+  offerStartsAt          DateTime?
+  offerExpiresAt         DateTime?
+  termsAndConditions     String?
+  lifecycleStatus        String    @default("DRAFT") // DRAFT | SUBMITTED | IN_AUCTION | WON_PENDING_PAYMENT | PAYMENT_SUBMITTED | PAYMENT_VERIFIED | ADMIN_APPROVED | AD_SCHEDULED | AD_LIVE | AD_REJECTED | AD_PAUSED | AD_SUSPENDED | AD_EXPIRED | OUT_OF_TOP_50
+  currentRank            Int?
+  highestBidAmount       Decimal?  @db.Decimal(12, 2)
+  slotNumber             Int?
+  rejectionReason        String?
+  adminAuditNote         String?
+  approvedByUserId       String?
+  approvedAt             DateTime?
+  publishedAt            DateTime?
+  expiresAt              DateTime?
+  impressionsCount       Int       @default(0)
+  uniqueViewsCount       Int       @default(0)
+  clicksCount            Int       @default(0)
+  whatsappClicksCount    Int       @default(0)
+  callClicksCount        Int       @default(0)
+  websiteClicksCount     Int       @default(0)
+  mapClicksCount         Int       @default(0)
+  videoViewsCount        Int       @default(0)
+  offerInteractionsCount Int       @default(0)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  auction           AdAuction              @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  geoLocation       GeoLocation            @relation(fields: [geoLocationId], references: [id])
+  bids              AdAuctionBid[]
+  reservations      AdSlotReservation[]
+  transactions      AdPaymentTransaction[]
+  performanceEvents AdPerformanceEvent[]
+  reports           AdModerationReport[]
+
+  @@index([normalizedGeoKey, lifecycleStatus, currentRank])
+  @@index([auctionId, currentRank])
+  @@index([businessId, createdAt])
+  @@map("marketplace_ads")
+}
+
+model AdAuctionBid {
+  id               String   @id @default(cuid())
+  auctionId        String
+  adId             String
+  businessId       String
+  userId           String
+  amount           Decimal  @db.Decimal(12, 2)
+  serverSequence   Int      @default(0)
+  serverTimestamp  DateTime @default(now())
+  clientRequestId  String?
+  rankAtPlacement  Int?
+  isValid          Boolean  @default(true)
+  suspiciousFlag   Boolean  @default(false)
+  suspiciousReason String?
+
+  auction AdAuction     @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  ad      MarketplaceAd @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@unique([auctionId, clientRequestId])
+  @@index([auctionId, amount, serverTimestamp, serverSequence])
+  @@index([userId, serverTimestamp])
+  @@map("ad_auction_bids")
+}
+
+model AdSlotReservation {
+  id             String    @id @default(cuid())
+  auctionId      String
+  slotNumber     Int
+  adId           String
+  businessId     String
+  userId         String
+  bidAmount      Decimal   @db.Decimal(12, 2)
+  status         String    @default("PROVISIONAL") // PROVISIONAL | CONFIRMED | CONFLICT_REVIEW | RELEASED | REJECTED
+  paymentStatus  String    @default("UNPAID") // UNPAID | PENDING_VERIFICATION | PAID | REFUNDED
+  adminConfirmed Boolean   @default(false)
+  reservedAt     DateTime  @default(now())
+  confirmedAt    DateTime?
+  releasedAt     DateTime?
+  conflictNote   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  auction AdAuction     @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  ad      MarketplaceAd @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@index([auctionId, slotNumber, status])
+  @@index([adId, status])
+  @@map("ad_slot_reservations")
+}
+
+model AdPaymentTransaction {
+  id                  String    @id @default(cuid())
+  idempotencyKey      String    @unique
+  auctionId           String
+  adId                String
+  reservationId       String?
+  businessId          String
+  userId              String
+  method              String    // RAZORPAY | UPI
+  amount              Decimal   @db.Decimal(12, 2)
+  currency            String    @default("INR")
+  status              String    @default("CREATED") // CREATED | PENDING_VERIFICATION | SUCCESS | FAILED | DISPUTED | REFUNDED
+  razorpayOrderId     String?   @unique
+  razorpayPaymentId   String?   @unique
+  razorpaySignature   String?
+  upiReferenceId      String?
+  upiPayerVpa         String?
+  upiScreenshotUrl    String?
+  verifiedByAdminId   String?
+  verifiedAt          DateTime?
+  failureReason       String?
+  isDuplicateConflict Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  auction AdAuction         @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  ad      MarketplaceAd     @relation(fields: [adId], references: [id], onDelete: Cascade)
+  refunds AdRefundRequest[]
+
+  @@index([auctionId, status])
+  @@index([businessId, createdAt])
+  @@index([upiReferenceId])
+  @@map("ad_payment_transactions")
+}
+
+model AdRefundRequest {
+  id                String    @id @default(cuid())
+  idempotencyKey    String    @unique
+  transactionId     String
+  auctionId         String?
+  adId              String?
+  businessId        String
+  userId            String
+  amount            Decimal   @db.Decimal(12, 2)
+  reason            String
+  status            String    @default("REFUND_REQUESTED") // REFUND_REQUESTED | PENDING_ADMIN_APPROVAL | APPROVED | PROCESSING | COMPLETED | FAILED | REJECTED
+  refundReference   String?
+  razorpayRefundId  String?
+  approvedByAdminId String?
+  rejectedReason    String?
+  processedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  transaction AdPaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([businessId, createdAt])
+  @@map("ad_refund_requests")
+}
+
+model AdSlotRequest {
+  id                 String    @id @default(cuid())
+  geoLocationId      String
+  auctionId          String?
+  businessId         String
+  userId             String
+  cityName           String
+  businessName       String
+  contactNumber      String
+  requestedSlots     Int
+  reason             String
+  status             String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  approvedSlotsAdded Int       @default(0)
+  adminNote          String?
+  reviewedByAdminId  String?
+  reviewedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  geoLocation GeoLocation @relation(fields: [geoLocationId], references: [id], onDelete: Cascade)
+  auction     AdAuction?  @relation(fields: [auctionId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([geoLocationId, status])
+  @@map("ad_slot_requests")
+}
+
+model AdPerformanceEvent {
+  id                String   @id @default(cuid())
+  adId              String
+  cityNormalizedKey String
+  eventType         String   // IMPRESSION | UNIQUE_VIEW | CLICK | WHATSAPP_CLICK | CALL_CLICK | WEBSITE_CLICK | MAP_CLICK | VIDEO_VIEW | OFFER_INTERACTION
+  viewerBusinessId  String?
+  viewerUserId      String?
+  dayKey            String
+  createdAt         DateTime @default(now())
+
+  ad MarketplaceAd @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@index([adId, dayKey, eventType])
+  @@index([cityNormalizedKey, dayKey])
+  @@map("ad_performance_events")
+}
+
+model AdNotificationRule {
+  id           String   @id @default(cuid())
+  eventKey     String   @unique
+  enabled      Boolean  @default(true)
+  titleEn      String
+  bodyEn       String
+  titleHi      String
+  bodyHi       String
+  titleMr      String
+  bodyMr       String
+  cooldownSec  Int      @default(120)
+  updatedAt    DateTime @updatedAt
+
+  @@map("ad_notification_rules")
+}
+
+model AdNotificationThrottle {
+  id         String   @id @default(cuid())
+  userId     String
+  auctionId  String
+  eventKey   String
+  lastSentAt DateTime @default(now())
+
+  @@unique([userId, auctionId, eventKey])
+  @@map("ad_notification_throttles")
+}
+
+model AdModerationReport {
+  id                String    @id @default(cuid())
+  adId              String
+  reporterUserId    String?
+  reason            String
+  details           String    @default("")
+  status            String    @default("OPEN") // OPEN | REVIEWED | DISMISSED | ACTION_TAKEN
+  reviewedByAdminId String?
+  reviewedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  ad MarketplaceAd @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("ad_moderation_reports")
+}
+
+model AdBusinessCategory {
+  id        String   @id @default(cuid())
+  kind      String   @default("BUSINESS") // BUSINESS | OFFER
+  nameEn    String
+  nameHi    String
+  nameMr    String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(10)
+  updatedAt DateTime @updatedAt
+
+  @@unique([kind, nameEn])
+  @@map("ad_business_categories")
 }

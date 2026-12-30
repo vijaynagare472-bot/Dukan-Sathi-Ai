@@ -43,7 +43,23 @@ export class SuperAdminGuard implements CanActivate {
 
     // Map every admin route to exact granular permissions (read vs write vs publish vs approve)
     let accepted: string[];
-    if (path.includes('notifications') && (path.includes('/approve') || path.includes('/reject') || (path.includes('/settings') && write))) {
+    if (path.includes('admin/marketplace')) {
+      if (path.includes('payment-config') && write) {
+        accepted = ['ad_payments:write'];
+      } else if (path.includes('refunds') && write) {
+        accepted = ['ad_refunds:approve'];
+      } else if ((path.includes('transactions') || path.includes('payments')) && write) {
+        accepted = ['ad_payments:write', 'finance:write'];
+      } else if (path.includes('notifications') && write) {
+        accepted = ['notifications:publish', 'notifications:approve'];
+      } else if ((path.includes('/ads/') || path.includes('/reports/')) && write) {
+        accepted = ['ads:moderate', 'auctions:write'];
+      } else if (write) {
+        accepted = ['auctions:write', 'ads:moderate'];
+      } else {
+        accepted = ['marketplace:read', 'analytics:read', 'auctions:write', 'ad_payments:write', 'ads:moderate'];
+      }
+    } else if (path.includes('notifications') && (path.includes('/approve') || path.includes('/reject') || (path.includes('/settings') && write))) {
       accepted = ['notifications:approve', 'rbac:write'];
     } else if (path.includes('notifications') && write) {
       accepted = ['notifications:publish'];

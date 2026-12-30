@@ -78,4 +78,23 @@ export class RazorpayService {
       return false;
     }
   }
+
+  async refundPayment(paymentId: string, amountInRupees: number, notes: Record<string, string> = {}): Promise<{ id: string; status: string }> {
+    if (!this.enabled) throw new Error('Razorpay not configured');
+    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: this.authHeader() },
+      body: JSON.stringify({
+        amount: Math.round(amountInRupees * 100),
+        speed: 'normal',
+        notes,
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      this.logger.warn(`Razorpay refund failed ${response.status}: ${body.slice(0, 200)}`);
+      throw new Error('Razorpay refund failed');
+    }
+    return (await response.json()) as { id: string; status: string };
+  }
 }

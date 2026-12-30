@@ -22,6 +22,7 @@ import { SupportModule } from './support/support.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { AdminControlModule } from './admin/admin-control.module';
+import { MarketplaceModule } from './marketplace/marketplace.module';
 import { RemoteConfigModule } from './remote-config/remote-config.module';
 import { HealthController } from './health/health.controller';
 
@@ -50,6 +51,7 @@ import { HealthController } from './health/health.controller';
     RemoteConfigModule,
     AdminModule,
     AdminControlModule,
+    MarketplaceModule,
   ],
   controllers: [HealthController],
   providers: [

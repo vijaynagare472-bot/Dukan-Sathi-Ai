@@ -45,11 +45,17 @@ export class VerifyDto {
 
 @Injectable()
 export class SubscriptionsService {
+  private adWebhookHandler?: (orderId: string, paymentId?: string, failed?: boolean) => Promise<boolean>;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly razorpay: RazorpayService,
     private readonly audit: AuditService,
   ) {}
+
+  registerAdWebhook(handler: (orderId: string, paymentId?: string, failed?: boolean) => Promise<boolean>) {
+    this.adWebhookHandler = handler;
+  }
 
   async plans() {
     const configured = await this.prisma.subscriptionPlanConfig.findMany({
@@ -282,6 +288,9 @@ export class SubscriptionsService {
           after: { status: 'VERIFIED', paymentId: paymentEntity.id },
         });
       }
+      if (this.adWebhookHandler) {
+        await this.adWebhookHandler(paymentEntity.order_id, paymentEntity.id, false);
+      }
     }
 
     if (event.event === 'payment.failed' && paymentEntity?.order_id) {
@@ -289,6 +298,9 @@ export class SubscriptionsService {
         where: { razorpayOrderId: paymentEntity.order_id, status: 'PENDING' },
         data: { status: 'FAILED' },
       });
+      if (this.adWebhookHandler) {
+        await this.adWebhookHandler(paymentEntity.order_id, paymentEntity.id, true);
+      }
     }
 
     return { received: true };

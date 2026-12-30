@@ -44,6 +44,7 @@ import {
 } from './components/OperationsTabs';
 import { DynamicIconsTab } from './components/DynamicIconsTab';
 import { BannerAndSliderTab } from './components/BannerAndSliderManager';
+import { MarketplaceAdminTab } from './components/MarketplaceAdminTab';
 import {
   MediaAnalyticsPanel,
   MediaLibraryEnhancedTab,
@@ -55,6 +56,7 @@ type Tab =
   | 'ui-builder'
   | 'pages'
   | 'banners'
+  | 'marketplace-ads'
   | 'icons'
   | 'themes'
   | 'navigation'
@@ -89,6 +91,7 @@ const NAV_ITEMS: NavDef[] = [
   { id: 'features', label: 'Feature Control Center', group: 'App Studio', icon: <Flag size={16} /> },
 
   { id: 'banners', label: 'Home Slider Banners', group: 'Growth & CMS', icon: <Image size={16} /> },
+  { id: 'marketplace-ads', label: 'Ad Auction Marketplace', group: 'Growth & CMS', icon: <Sparkles size={16} /> },
   { id: 'icons', label: 'Dynamic GIF Icons', group: 'Growth & CMS', icon: <Sparkles size={16} /> },
   { id: 'notifications', label: 'Notifications', group: 'Growth & CMS', icon: <Bell size={16} /> },
   { id: 'cms', label: 'Multi-Language CMS', group: 'Growth & CMS', icon: <FileText size={16} /> },
@@ -739,6 +742,13 @@ export function App() {
             banners={banners}
             sliderConfig={sliderConfig}
             onReload={loadAll}
+            onToast={showToast}
+            onConfirm={askConfirm}
+          />
+        )}
+        {tab === 'marketplace-ads' && (
+          <MarketplaceAdminTab
+            token={session.accessToken}
             onToast={showToast}
             onConfirm={askConfirm}
           />

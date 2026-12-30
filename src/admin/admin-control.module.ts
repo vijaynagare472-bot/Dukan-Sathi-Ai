@@ -60,12 +60,21 @@ export const SYSTEM_ADMIN_ROLES = [
   { code: 'FINANCE_MANAGER', name: 'Finance Manager', permissions: ['finance:write', 'analytics:read', 'export:read'], description: 'Subscription plans, coupons & payment logs' },
   { code: 'SUPPORT_MANAGER', name: 'Support Manager', permissions: ['analytics:read', 'support:write', 'users:read', 'shops:read'], description: 'Tickets & diagnostics triage' },
   { code: 'TECHNICAL_MANAGER', name: 'Technical Manager', permissions: ['analytics:read', 'features:write', 'releases:write', 'security:read', 'backups:read'], description: 'App versions, flags & system health' },
+  { code: 'AUCTION_MANAGER', name: 'Auction Manager', permissions: ['analytics:read', 'marketplace:read', 'auctions:write', 'ads:write'], description: 'City auctions, slots, bidding rules & winner confirmation' },
+  { code: 'PAYMENT_MANAGER', name: 'Payment Manager', permissions: ['analytics:read', 'marketplace:read', 'finance:write', 'ad_payments:write', 'ad_refunds:approve', 'export:read'], description: 'Razorpay/UPI gateway settings, payment verification & refund approvals' },
+  { code: 'AD_MODERATOR', name: 'Advertisement Moderator', permissions: ['analytics:read', 'marketplace:read', 'ads:moderate', 'ads:write', 'media:write'], description: 'Review, edit, approve, reject & moderate marketplace ads' },
+  { code: 'NOTIFICATION_MANAGER', name: 'Notification Manager', permissions: ['analytics:read', 'marketplace:read', 'notifications:publish', 'notifications:approve'], description: 'Manage localized EN/HI/MR notification rules & dispatches' },
   { code: 'ANALYST', name: 'Analyst', permissions: ['analytics:read', 'export:read'], description: 'Read-only metrics & CSV exports' },
   { code: 'READ_ONLY', name: 'Read-Only Admin', permissions: ['analytics:read'], description: 'View-only executive dashboard access' },
 ] as const;
 
 export const ALL_GRANULAR_PERMISSIONS = [
   'analytics:read',
+  'marketplace:read',
+  'auctions:write',
+  'ad_payments:write',
+  'ad_refunds:approve',
+  'ads:moderate',
   'ui_builder:write',
   'ui_builder:publish',
   'pages:write',
@@ -2355,21 +2364,18 @@ export class AdminControlService {
   }
 
   async ensureDefaultRbacRoles() {
-    const count = await this.prisma.adminRoleDefinition.count();
-    if (count === 0) {
-      for (const r of SYSTEM_ADMIN_ROLES) {
-        await this.prisma.adminRoleDefinition.upsert({
-          where: { code: r.code },
-          update: {},
-          create: {
-            code: r.code,
-            name: r.name,
-            description: r.description,
-            permissionsJson: [...r.permissions],
-            isSystem: true,
-          },
-        });
-      }
+    for (const r of SYSTEM_ADMIN_ROLES) {
+      await this.prisma.adminRoleDefinition.upsert({
+        where: { code: r.code },
+        update: {},
+        create: {
+          code: r.code,
+          name: r.name,
+          description: r.description,
+          permissionsJson: [...r.permissions],
+          isSystem: true,
+        },
+      });
     }
   }
 
