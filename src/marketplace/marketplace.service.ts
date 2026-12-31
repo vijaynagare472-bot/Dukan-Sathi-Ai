@@ -19,6 +19,7 @@ import { RazorpayService } from '../subscriptions/razorpay.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 import {
   DEFAULT_AD_CATEGORIES,
+  DEFAULT_AD_MARKETPLACE_CONFIG,
   DEFAULT_AD_NOTIFICATION_RULES,
   INDIA_GEO_SEEDS,
   buildNormalizedGeoKey,
@@ -28,13 +29,18 @@ import {
   AddAuctionSlotsDto,
   AdMediaUploadDto,
   AdminVerifyPaymentDto,
+  CreateAdCommentDto,
   CreateAuctionDto,
   CreateGeoLocationDto,
   CreateMarketplaceAdDto,
   InitAdPaymentDto,
+  MergeGeoLocationDto,
   ModerateAdDto,
+  ModerateCommentDto,
   PlaceBidDto,
   ProcessAdRefundDto,
+  RateAdDto,
+  ReportAdCommentDto,
   ReportAdDto,
   RequestAdRefundDto,
   ReviewSlotRequestDto,
@@ -46,6 +52,7 @@ import {
   UpdateAdNotifRuleDto,
   UpdateAuctionDto,
   UpdateGeoLocationDto,
+  UpdateMarketplaceConfigDto,
   UpdatePaymentGatewayDto,
   UpsertAdCategoryDto,
   VerifyRazorpayAdPaymentDto,
@@ -150,6 +157,19 @@ export class MarketplaceService implements OnModuleInit {
       }
     }
 
+    const mktCfg = await this.prisma.adMarketplaceConfig.findUnique({ where: { id: 'default' } });
+    if (!mktCfg) {
+      await this.prisma.adMarketplaceConfig.create({
+        data: {
+          id: 'default',
+          pageBuilderJson: DEFAULT_AD_MARKETPLACE_CONFIG.pageBuilderJson as object,
+          formSchemaJson: DEFAULT_AD_MARKETPLACE_CONFIG.formSchemaJson as object,
+          top5ConfigJson: DEFAULT_AD_MARKETPLACE_CONFIG.top5ConfigJson as object,
+          schemaVersion: 1,
+        },
+      });
+    }
+
     this.seeded = true;
   }
 
@@ -179,8 +199,10 @@ export class MarketplaceService implements OnModuleInit {
     const dueClose = await this.prisma.adAuction.findMany({
       where: {
         ...(targetAuctionId ? { id: targetAuctionId } : {}),
-        lifecycleStatus: { in: ['BIDDING_LIVE', 'AUCTION_CLOSING'] },
-        endsAt: { lte: now },
+        OR: [
+          { lifecycleStatus: { in: ['BIDDING_LIVE', 'AUCTION_CLOSING'] }, endsAt: { lte: now } },
+          { lifecycleStatus: 'RESULTS_PROCESSING', resultProcessingEndsAt: { not: null, lte: now } },
+        ],
       },
       select: { id: true },
     });
@@ -269,22 +291,24 @@ export class MarketplaceService implements OnModuleInit {
     }
 
     const nextState = new Map<string, { rank: number; status: string; ownerUserId: string; businessName: string; city: string; amount: number }>();
+    const pendingUpdates: Array<{ id: string; currentRank: number; slotNumber: number | null; lifecycleStatus: string }> = [];
     for (let i = 0; i < sorted.length; i++) {
       const ad = sorted[i];
       const rank = i + 1;
       const inTop = rank <= slotCapacity;
+      const targetSlot = inTop ? rank : null;
       let nextStatus = ad.lifecycleStatus;
       if (ACTIVE_BIDDING_AD_STATUSES.includes(ad.lifecycleStatus)) {
         nextStatus = inTop ? 'IN_AUCTION' : 'OUT_OF_TOP_50';
       }
-      await tx.marketplaceAd.update({
-        where: { id: ad.id },
-        data: {
+      if (ad.currentRank !== rank || ad.slotNumber !== targetSlot || ad.lifecycleStatus !== nextStatus) {
+        pendingUpdates.push({
+          id: ad.id,
           currentRank: rank,
-          slotNumber: inTop ? rank : null,
+          slotNumber: targetSlot,
           lifecycleStatus: nextStatus,
-        },
-      });
+        });
+      }
       nextState.set(ad.id, {
         rank,
         status: nextStatus,
@@ -293,6 +317,21 @@ export class MarketplaceService implements OnModuleInit {
         city: ad.city,
         amount: Number(ad.highestBidAmount ?? 0),
       });
+    }
+
+    if (pendingUpdates.length > 0) {
+      await Promise.all(
+        pendingUpdates.map((u) =>
+          tx.marketplaceAd.update({
+            where: { id: u.id },
+            data: {
+              currentRank: u.currentRank,
+              slotNumber: u.slotNumber,
+              lifecycleStatus: u.lifecycleStatus,
+            },
+          }),
+        ),
+      );
     }
 
     return { previousState, nextState, sortedIds: sorted.map((s) => s.id) };
@@ -313,14 +352,21 @@ export class MarketplaceService implements OnModuleInit {
     const rows = await this.prisma.geoLocation.findMany({
       where: {
         isActive: true,
+        mergedIntoId: null,
         level: reqLvl ? reqLvl : { in: allowedLevels },
       },
       orderBy: [{ state: 'asc' }, { district: 'asc' }, { city: 'asc' }, { village: 'asc' }],
-      take: 250,
+      take: 300,
     });
 
-    if (!q) return { allowedLevels, locations: rows };
-    const filtered = rows.filter((r) => {
+    const mapped = rows.map((r) => ({
+      ...r,
+      startingBid: Number(r.startingBid),
+      minBidIncrement: Number(r.minBidIncrement),
+    }));
+
+    if (!q) return { allowedLevels, locations: mapped };
+    const filtered = mapped.filter((r) => {
       const hay = `${r.state} ${r.district} ${r.city} ${r.village ?? ''} ${r.normalizedKey}`.toLowerCase();
       return hay.includes(q) || (normQ.length > 0 && r.normalizedKey.includes(normQ));
     });
@@ -408,22 +454,29 @@ export class MarketplaceService implements OnModuleInit {
     await this.syncAuctionTimers();
 
     const biz = await this.prisma.business.findUnique({ where: { id: user.businessId } });
+    // Source of truth is ALWAYS the user's registered Shop Profile location when bound, falling back safely to params if pre-profile
+    const effectiveGeoId = biz?.geoLocationId ?? params.geoLocationId ?? undefined;
+    const effectiveState = biz?.stateName ?? params.state ?? undefined;
+    const effectiveDistrict = biz?.districtName ?? params.district ?? undefined;
+    const effectiveCity = biz?.city ?? params.city ?? 'Sangamner';
+    const effectiveVillage = biz?.villageName ?? params.village ?? undefined;
+
     const loc = await this.resolveCityLocation({
-      geoLocationId: params.geoLocationId ?? biz?.geoLocationId ?? undefined,
-      state: params.state ?? biz?.stateName ?? undefined,
-      district: params.district ?? biz?.districtName ?? undefined,
-      city: params.city ?? biz?.city ?? 'Sangamner',
-      village: params.village ?? biz?.villageName ?? undefined,
+      geoLocationId: effectiveGeoId,
+      state: effectiveState,
+      district: effectiveDistrict,
+      city: effectiveCity,
+      village: effectiveVillage,
     });
 
     const normalizedGeoKey = loc?.normalizedKey ?? '';
-    const [top5, auctions, categories, gateway, myAdsCount] = await Promise.all([
+    const [top5, auctions, categories, gateway, myAdsCount, mktConfig] = await Promise.all([
       normalizedGeoKey ? this.getCityTop5Carousel({ geoLocationId: loc?.id, city: loc?.city }) : Promise.resolve({ winners: [], normalizedGeoKey: '' }),
       normalizedGeoKey
         ? this.prisma.adAuction.findMany({
             where: {
               normalizedGeoKey,
-              lifecycleStatus: { in: ['SCHEDULED', 'REGISTRATION_OPEN', 'BIDDING_LIVE', 'AUCTION_CLOSING', 'AUCTION_CLOSED', 'WINNER_VERIFICATION', 'PAYMENT_VERIFICATION'] },
+              lifecycleStatus: { in: ['SCHEDULED', 'REGISTRATION_OPEN', 'BIDDING_LIVE', 'AUCTION_CLOSING', 'RESULTS_PROCESSING', 'AUCTION_CLOSED', 'WINNER_VERIFICATION', 'PAYMENT_VERIFICATION'] },
             },
             include: { _count: { select: { ads: true, bids: true } } },
             orderBy: [{ createdAt: 'desc' }],
@@ -433,12 +486,36 @@ export class MarketplaceService implements OnModuleInit {
       this.prisma.adBusinessCategory.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }),
       this.prisma.adPaymentGatewayConfig.findUnique({ where: { id: 'default' } }),
       this.prisma.marketplaceAd.count({ where: { businessId: user.businessId } }),
+      this.prisma.adMarketplaceConfig.findUnique({ where: { id: 'default' } }),
     ]);
 
+    const feedData = await this.getCityFeed50(
+      {
+        geoLocationId: loc?.id,
+        city: loc?.city ?? effectiveCity,
+        state: loc?.state ?? effectiveState,
+        district: loc?.district ?? effectiveDistrict,
+        auctionId: auctions[0]?.id,
+      },
+      user.userId,
+    );
+
     return {
-      location: loc,
+      location: loc
+        ? { ...loc, startingBid: Number(loc.startingBid), minBidIncrement: Number(loc.minBidIncrement) }
+        : null,
+      registeredLocation: {
+        state: biz?.stateName ?? loc?.state ?? 'Maharashtra',
+        district: biz?.districtName ?? loc?.district ?? 'Ahilyanagar',
+        city: biz?.city ?? loc?.city ?? 'Sangamner',
+        pinCode: biz?.pinCode ?? '',
+        geoLocationId: loc?.id ?? biz?.geoLocationId ?? null,
+      },
       normalizedGeoKey,
       topWinners: top5.winners,
+      feedAds: feedData.feedAds,
+      slotsGrid: feedData.slotsGrid,
+      slotSummary: feedData.slotSummary,
       activeAuctions: auctions.map((a) => ({
         ...a,
         startingBid: Number(a.startingBid),
@@ -446,12 +523,177 @@ export class MarketplaceService implements OnModuleInit {
       })),
       categories,
       myAdsCount,
+      builderConfig: mktConfig ?? DEFAULT_AD_MARKETPLACE_CONFIG,
       rulesSummary: {
         termsAndConditions: gateway?.termsAndConditions ?? '',
         refundPolicy: gateway?.refundPolicy ?? '',
         allowedGeoLevels: gateway?.allowedGeoLevelsJson ?? ['STATE', 'DISTRICT', 'CITY'],
         paymentMode: gateway?.mode ?? 'BOTH',
       },
+    };
+  }
+
+  /**
+   * Returns up to 50 complete advertisement cards vertically + real numbered 1..N slot occupancy grid
+   * strictly isolated to the resolved normalized city.
+   */
+  async getCityFeed50(
+    params: { geoLocationId?: string; city?: string; state?: string; district?: string; village?: string; auctionId?: string },
+    viewerUserId?: string,
+  ) {
+    await this.ensureSeeded();
+    const loc = await this.resolveCityLocation(params);
+    const normalizedGeoKey =
+      loc?.normalizedKey ??
+      (params.city ? buildNormalizedGeoKey('CITY', params.state || '', params.district || params.city, params.city) : '');
+
+    if (!normalizedGeoKey) {
+      return {
+        normalizedGeoKey: '',
+        slotSummary: { totalSlots: 50, occupiedSlots: 0, availableSlots: 50, pendingReservations: 0, totalParticipants: 0, auctionStatus: 'NONE' },
+        slotsGrid: Array.from({ length: 50 }, (_, idx) => ({ slotNumber: idx + 1, status: 'AVAILABLE' })),
+        feedAds: [],
+      };
+    }
+
+    const activeAuc = params.auctionId
+      ? await this.prisma.adAuction.findUnique({ where: { id: params.auctionId } })
+      : await this.prisma.adAuction.findFirst({
+          where: { normalizedGeoKey, lifecycleStatus: { not: 'CANCELLED' } },
+          orderBy: { createdAt: 'desc' },
+        });
+
+    const totalSlots = activeAuc?.slotCapacity ?? loc?.defaultSlotCapacity ?? 50;
+    const [reservations, liveAds, participantCount] = await Promise.all([
+      activeAuc
+        ? this.prisma.adSlotReservation.findMany({
+            where: { auctionId: activeAuc.id, status: { not: 'RELEASED' } },
+            include: { ad: { select: { id: true, title: true, businessName: true, lifecycleStatus: true, highestBidAmount: true, currentRank: true } } },
+            orderBy: { reservedAt: 'asc' },
+          })
+        : Promise.resolve([]),
+      this.prisma.marketplaceAd.findMany({
+        where: {
+          normalizedGeoKey,
+          lifecycleStatus: 'AD_LIVE',
+        },
+        include: {
+          comments: {
+            where: { status: 'ACTIVE', parentId: null },
+            orderBy: { createdAt: 'desc' },
+            take: 3,
+          },
+          interactions: {
+            where: { liked: true },
+            select: { userId: true, userName: true, userAvatarUrl: true },
+            take: 5,
+          },
+        },
+        orderBy: [{ currentRank: 'asc' }, { highestBidAmount: 'desc' }, { publishedAt: 'asc' }],
+        take: totalSlots,
+      }),
+      activeAuc
+        ? this.prisma.marketplaceAd.count({
+            where: { auctionId: activeAuc.id, lifecycleStatus: { notIn: ['DRAFT', 'AD_REJECTED'] } },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    const viewerInteractions =
+      viewerUserId && liveAds.length > 0
+        ? await this.prisma.adSocialInteraction.findMany({
+            where: { userId: viewerUserId, adId: { in: liveAds.map((a) => a.id) } },
+          })
+        : [];
+    const viewerMap = new Map(viewerInteractions.map((i) => [i.adId, i]));
+
+    const resBySlot = new Map<number, (typeof reservations)[number]>();
+    for (const r of reservations) {
+      if (!resBySlot.has(r.slotNumber)) resBySlot.set(r.slotNumber, r);
+    }
+    const liveBySlot = new Map<number, (typeof liveAds)[number]>();
+    for (let idx = 0; idx < liveAds.length; idx++) {
+      const ad = liveAds[idx];
+      liveBySlot.set(ad.slotNumber ?? ad.currentRank ?? idx + 1, ad);
+    }
+
+    let occupiedCount = 0;
+    let pendingReservations = 0;
+    const slotsGrid = Array.from({ length: totalSlots }, (_, idx) => {
+      const slotNum = idx + 1;
+      const liveAd = liveBySlot.get(slotNum);
+      const res = resBySlot.get(slotNum);
+      let status = activeAuc && ['BIDDING_LIVE', 'REGISTRATION_OPEN', 'AUCTION_CLOSING'].includes(activeAuc.lifecycleStatus)
+        ? 'BIDDING_ELIGIBLE'
+        : 'AVAILABLE';
+      let adSummary: Record<string, unknown> | null = null;
+
+      if (res?.status === 'BLOCKED') {
+        status = 'TEMPORARILY_BLOCKED';
+      } else if (liveAd) {
+        status = 'PUBLISHED';
+        occupiedCount++;
+        adSummary = {
+          adId: liveAd.id,
+          businessName: liveAd.businessName,
+          title: liveAd.title,
+          bidAmount: liveAd.highestBidAmount != null ? Number(liveAd.highestBidAmount) : 0,
+        };
+      } else if (res) {
+        if (res.status === 'CONFIRMED') {
+          status = 'CONFIRMED';
+          occupiedCount++;
+        } else if (res.paymentStatus === 'PAID') {
+          status = 'AWAITING_ADMIN_APPROVAL';
+          occupiedCount++;
+        } else if (res.paymentStatus === 'PENDING_VERIFICATION' || res.ad.lifecycleStatus === 'WON_PENDING_PAYMENT') {
+          status = 'PAYMENT_PENDING';
+          pendingReservations++;
+        } else {
+          status = 'RESERVED';
+          pendingReservations++;
+        }
+        adSummary = {
+          adId: res.adId,
+          businessName: res.ad.businessName,
+          title: res.ad.title,
+          bidAmount: Number(res.bidAmount),
+        };
+      }
+
+      return {
+        slotNumber: slotNum,
+        status,
+        ad: adSummary,
+      };
+    });
+
+    return {
+      normalizedGeoKey,
+      slotSummary: {
+        totalSlots,
+        occupiedSlots: occupiedCount,
+        availableSlots: Math.max(0, totalSlots - occupiedCount - pendingReservations),
+        pendingReservations,
+        totalParticipants: participantCount,
+        auctionStatus: activeAuc?.lifecycleStatus ?? 'NONE',
+      },
+      slotsGrid,
+      feedAds: liveAds.map((a, idx) => {
+        const vi = viewerMap.get(a.id);
+        return {
+          ...a,
+          placementRank: a.currentRank ?? idx + 1,
+          originalPrice: a.originalPrice != null ? Number(a.originalPrice) : null,
+          offerPrice: a.offerPrice != null ? Number(a.offerPrice) : null,
+          highestBidAmount: a.highestBidAmount != null ? Number(a.highestBidAmount) : null,
+          ratingAvg: Number(a.ratingAvg ?? 0),
+          userLiked: vi?.liked ?? false,
+          userSaved: vi?.saved ?? false,
+          userRating: vi?.rating ?? null,
+          likedByAvatars: a.interactions,
+        };
+      }),
     };
   }
 
@@ -477,6 +719,8 @@ export class MarketplaceService implements OnModuleInit {
         take: Math.max(auction.slotCapacity + 25, 75),
         select: {
           id: true,
+          ownerUserId: true,
+          ownerName: true,
           businessId: true,
           businessName: true,
           businessCategory: true,
@@ -489,6 +733,7 @@ export class MarketplaceService implements OnModuleInit {
           slotNumber: true,
           highestBidAmount: true,
           lifecycleStatus: true,
+          updatedAt: true,
         },
       }),
       this.prisma.marketplaceAd.findMany({
@@ -515,24 +760,43 @@ export class MarketplaceService implements OnModuleInit {
         : Number(auction.startingBid);
 
     const remainingMs = Math.max(0, auction.endsAt.getTime() - Date.now());
+    const processingRemainingMs = auction.resultProcessingEndsAt
+      ? Math.max(0, auction.resultProcessingEndsAt.getTime() - Date.now())
+      : 0;
+    const ownerIds = [...new Set(leaderboardAds.map((x) => x.ownerUserId))];
+    const ownerProfiles = ownerIds.length > 0
+      ? await this.prisma.user.findMany({
+          where: { id: { in: ownerIds } },
+          select: { id: true, displayName: true, avatarUrl: true },
+        })
+      : [];
+    const ownerMap = new Map(ownerProfiles.map((u) => [u.id, u]));
+
     return {
       auction: {
         ...auction,
         startingBid: Number(auction.startingBid),
         minBidIncrement: Number(auction.minBidIncrement),
         remainingMs,
+        processingRemainingMs,
       },
       serverNowIso: new Date().toISOString(),
       highestBid,
       minIncrement: Number(auction.minBidIncrement),
       thresholdTop50,
       totalParticipants: allParticipantsCount,
-      leaderboard: leaderboardAds.map((x, idx) => ({
-        ...x,
-        rank: x.currentRank ?? idx + 1,
-        highestBidAmount: Number(x.highestBidAmount ?? 0),
-        isMine: x.businessId === user.businessId,
-      })),
+      leaderboard: leaderboardAds.map((x, idx) => {
+        const owner = ownerMap.get(x.ownerUserId);
+        return {
+          ...x,
+          bidderName: owner?.displayName || x.ownerName || x.businessName,
+          bidderAvatarUrl: owner?.avatarUrl ?? null,
+          bidTimestamp: x.updatedAt,
+          rank: x.currentRank ?? idx + 1,
+          highestBidAmount: Number(x.highestBidAmount ?? 0),
+          isMine: x.businessId === user.businessId,
+        };
+      }),
       myAds: myAds.map((a) => ({
         ...a,
         highestBidAmount: a.highestBidAmount != null ? Number(a.highestBidAmount) : null,
@@ -582,6 +846,7 @@ export class MarketplaceService implements OnModuleInit {
         pinCode: dto.pinCode.trim(),
         businessName: dto.businessName.trim(),
         businessCategory: dto.businessCategory.trim(),
+        businessSubcategory: dto.businessSubcategory?.trim() ?? '',
         businessDescription: dto.businessDescription.trim(),
         ownerName: dto.ownerName.trim(),
         businessAddress: dto.businessAddress.trim(),
@@ -590,14 +855,26 @@ export class MarketplaceService implements OnModuleInit {
         bannerImageUrl: dto.bannerImageUrl?.trim() || dto.coverImageUrl.trim(),
         mediaGalleryJson: dto.mediaGallery ?? [],
         videoUrlsJson: dto.videoUrls ?? [],
+        gifUrlsJson: dto.gifUrls ?? [],
+        videoThumbnailsJson: dto.videoThumbnails ?? [],
         mobile: dto.mobile.trim(),
         whatsappNumber: dto.whatsappNumber.trim(),
         email: dto.email?.trim() || null,
         website: dto.website?.trim() || null,
         mapLink: dto.mapLink?.trim() || null,
+        showCallButton: dto.showCallButton ?? true,
+        showWhatsappButton: dto.showWhatsappButton ?? true,
+        showDirections: dto.showDirections ?? true,
+        openingTime: dto.openingTime?.trim() || '09:00',
+        closingTime: dto.closingTime?.trim() || '21:00',
+        weeklyHoliday: dto.weeklyHoliday?.trim() || 'None',
+        isOpenOverride: dto.isOpenOverride ?? 'AUTO',
         title: dto.title.trim(),
+        offerTitle: dto.offerTitle?.trim() ?? '',
         offerHeadline: dto.offerHeadline.trim(),
         offerDescription: dto.offerDescription.trim(),
+        offerDetailsJson: dto.offerDetails ?? [],
+        buyXGetY: dto.buyXGetY?.trim() ?? '',
         productDetails: dto.productDetails?.trim() ?? '',
         originalPrice: dto.originalPrice ?? null,
         offerPrice: dto.offerPrice ?? null,
@@ -605,7 +882,9 @@ export class MarketplaceService implements OnModuleInit {
         offerStartsAt: dto.offerStartsAt ? new Date(dto.offerStartsAt) : null,
         offerExpiresAt: dto.offerExpiresAt ? new Date(dto.offerExpiresAt) : null,
         termsAndConditions: dto.termsAndConditions?.trim() || null,
-        lifecycleStatus: 'SUBMITTED',
+        formSchemaVersion: dto.formSchemaVersion ?? 1,
+        customFieldsJson: (dto.customFields ?? {}) as object,
+        lifecycleStatus: dto.saveAsDraft ? 'DRAFT' : 'SUBMITTED',
       },
     });
 
@@ -666,6 +945,9 @@ export class MarketplaceService implements OnModuleInit {
             previousState: new Map<string, { rank: number | null; status: string }>(),
             nextState: new Map<string, { rank: number; status: string; ownerUserId: string; businessName: string; city: string; amount: number }>(),
             auction,
+            extended: false,
+            newEndsAt: auction.endsAt,
+            previousHighestBid: Number(auction.startingBid),
           };
         }
       }
@@ -730,6 +1012,27 @@ export class MarketplaceService implements OnModuleInit {
         data: { highestBidAmount: amountNum },
       });
 
+      // Anti-sniping automatic extension when valid bid arrives near closing deadline
+      let extended = false;
+      let updatedEndsAt = auction.endsAt;
+      let updatedAuction = auction;
+      if (
+        auction.lateBidExtensionTriggerSec > 0 &&
+        auction.extensionDurationSec > 0 &&
+        auction.extensionsUsed < auction.maxExtensions &&
+        auction.endsAt.getTime() - now.getTime() <= auction.lateBidExtensionTriggerSec * 1000
+      ) {
+        extended = true;
+        updatedEndsAt = new Date(auction.endsAt.getTime() + auction.extensionDurationSec * 1000);
+        updatedAuction = await tx.adAuction.update({
+          where: { id: auctionId },
+          data: {
+            endsAt: updatedEndsAt,
+            extensionsUsed: { increment: 1 },
+          },
+        });
+      }
+
       const { previousState, nextState } = await this.recomputeRankingTx(tx, auctionId, auction.slotCapacity);
       const myNext = nextState.get(ad.id);
       if (myNext) {
@@ -737,8 +1040,18 @@ export class MarketplaceService implements OnModuleInit {
       }
       const updatedAd = await tx.marketplaceAd.findUnique({ where: { id: ad.id } });
 
-      return { idempotent: false, bid, ad: updatedAd, previousState, nextState, auction };
-    });
+      return {
+        idempotent: false,
+        bid,
+        ad: updatedAd,
+        previousState,
+        nextState,
+        auction: updatedAuction,
+        extended,
+        newEndsAt: updatedEndsAt,
+        previousHighestBid: currentServerHighest,
+      };
+    }, { maxWait: 25000, timeout: 30000 });
 
     if (!txResult.idempotent) {
       try {
@@ -751,6 +1064,20 @@ export class MarketplaceService implements OnModuleInit {
           txResult.previousState,
           txResult.nextState,
         );
+        if (txResult.extended) {
+          await this.notifications.emitEvent({
+            eventKey: 'AUCTION_EXTENDED',
+            userId: user.userId,
+            auctionId,
+            adId: dto.adId,
+            vars: {
+              city: txResult.ad?.city ?? '',
+              businessName: txResult.ad?.businessName ?? '',
+              extensionsUsed: txResult.auction.extensionsUsed,
+            },
+            bypassThrottle: true,
+          });
+        }
       } catch (err) {
         this.logger.warn(`Post-bid notification error (${auctionId}): ${(err as Error).message}`);
       }
@@ -758,6 +1085,10 @@ export class MarketplaceService implements OnModuleInit {
 
     return {
       rank: txResult.ad?.currentRank ?? null,
+      extended: txResult.extended,
+      newEndsAt: txResult.newEndsAt,
+      extensionsUsed: txResult.auction.extensionsUsed,
+      newHighestBid: Math.max(amountNum, txResult.previousHighestBid),
       bid: { ...txResult.bid, amount: Number(txResult.bid.amount) },
       ad: txResult.ad ? { ...txResult.ad, highestBidAmount: Number(txResult.ad.highestBidAmount ?? 0) } : null,
     };
@@ -906,15 +1237,62 @@ export class MarketplaceService implements OnModuleInit {
     };
   }
 
-  async getPublicAdDetails(adId: string) {
+  async getPublicAdDetails(adId: string, viewerUserId?: string) {
     await this.syncAuctionTimers();
-    const ad = await this.prisma.marketplaceAd.findUnique({ where: { id: adId } });
+    const ad = await this.prisma.marketplaceAd.findUnique({
+      where: { id: adId },
+      include: {
+        comments: {
+          where: { status: 'ACTIVE' },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        },
+        interactions: {
+          where: { status: 'ACTIVE' },
+          orderBy: { updatedAt: 'desc' },
+          take: 25,
+        },
+      },
+    });
     if (!ad) throw new NotFoundException('Advertisement not found');
+
+    const viewer = viewerUserId
+      ? await this.prisma.adSocialInteraction.findUnique({
+          where: { adId_userId: { adId, userId: viewerUserId } },
+        })
+      : null;
+
+    const topLevel = ad.comments.filter((c) => !c.parentId);
+    const repliesMap = new Map<string, typeof ad.comments>();
+    for (const c of ad.comments) {
+      if (c.parentId) {
+        const list = repliesMap.get(c.parentId) ?? [];
+        list.push(c);
+        repliesMap.set(c.parentId, list);
+      }
+    }
+
     return {
       ...ad,
       originalPrice: ad.originalPrice != null ? Number(ad.originalPrice) : null,
       offerPrice: ad.offerPrice != null ? Number(ad.offerPrice) : null,
       highestBidAmount: ad.highestBidAmount != null ? Number(ad.highestBidAmount) : null,
+      ratingAvg: Number(ad.ratingAvg ?? 0),
+      userLiked: viewer?.liked ?? false,
+      userSaved: viewer?.saved ?? false,
+      userRating: viewer?.rating ?? null,
+      likedByAvatars: ad.interactions
+        .filter((i) => i.liked)
+        .slice(0, 6)
+        .map((i) => ({ userId: i.userId, userName: i.userName, userAvatarUrl: i.userAvatarUrl })),
+      reviews: ad.interactions
+        .filter((i) => i.rating != null && i.reviewText)
+        .slice(0, 15)
+        .map((i) => ({ userId: i.userId, userName: i.userName, rating: i.rating, reviewText: i.reviewText, updatedAt: i.updatedAt })),
+      comments: topLevel.map((c) => ({
+        ...c,
+        replies: (repliesMap.get(c.id) ?? []).reverse(),
+      })),
     };
   }
 
@@ -1520,6 +1898,12 @@ export class MarketplaceService implements OnModuleInit {
         startingBid: dto.startingBid,
         minBidIncrement: dto.minBidIncrement,
         adDurationDays: dto.adDurationDays ?? 30,
+        lateBidExtensionTriggerSec: dto.lateBidExtensionTriggerSec ?? 120,
+        extensionDurationSec: dto.extensionDurationSec ?? 120,
+        maxExtensions: dto.maxExtensions ?? 5,
+        resultProcessingDurationSec: dto.resultProcessingDurationSec ?? 600,
+        autoWinnerConfirm: dto.autoWinnerConfirm ?? false,
+        publicationScheduledAt: dto.publicationScheduledAt ? new Date(dto.publicationScheduledAt) : null,
         lifecycleStatus: dto.lifecycleStatus ?? 'DRAFT',
         startsAt,
         endsAt,
@@ -1553,11 +1937,24 @@ export class MarketplaceService implements OnModuleInit {
     return updated;
   }
 
-  async adminTransitionAuction(actorId: string, id: string, action: 'START' | 'PAUSE' | 'RESUME' | 'CLOSE' | 'CANCEL' | 'FINALIZE') {
+  async adminTransitionAuction(
+    actorId: string,
+    id: string,
+    action: 'START' | 'PAUSE' | 'RESUME' | 'START_PROCESSING' | 'CLOSE' | 'CANCEL' | 'FINALIZE',
+  ) {
     const existing = await this.prisma.adAuction.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Auction not found');
 
     if (action === 'CLOSE') return this.finalizeAuctionClosure(id, actorId);
+    if (action === 'START_PROCESSING') {
+      const ends = new Date(Date.now() + (existing.resultProcessingDurationSec ?? 600) * 1000);
+      const u = await this.prisma.adAuction.update({
+        where: { id },
+        data: { lifecycleStatus: 'RESULTS_PROCESSING', resultProcessingEndsAt: ends },
+      });
+      await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'AdAuction', entityId: id, after: { action: 'START_PROCESSING', ends } });
+      return u;
+    }
     if (action === 'PAUSE') {
       const u = await this.prisma.adAuction.update({ where: { id }, data: { pausedAt: new Date() } });
       await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'AdAuction', entityId: id, after: { action: 'PAUSE' } });
@@ -1674,7 +2071,7 @@ export class MarketplaceService implements OnModuleInit {
         data: { lifecycleStatus: 'AUCTION_CLOSED', closedAt: new Date() },
       });
       return { auction: updatedAuction, winners, outside, alreadyClosed: false };
-    });
+    }, { maxWait: 25000, timeout: 30000 });
 
     if (!result.alreadyClosed) {
       await this.audit.log({
@@ -1693,10 +2090,41 @@ export class MarketplaceService implements OnModuleInit {
           vars: { city: w.city, rank: w.currentRank ?? 0, businessName: w.businessName },
           bypassThrottle: true,
         });
+        await this.notifications.emitEvent({
+          eventKey: 'WINNER_SELECTED',
+          userId: w.ownerUserId,
+          auctionId,
+          adId: w.id,
+          vars: { city: w.city, rank: w.currentRank ?? 0, slot: w.currentRank ?? 0, businessName: w.businessName },
+          bypassThrottle: true,
+        });
+        if (result.auction.paymentRequired) {
+          await this.notifications.emitEvent({
+            eventKey: 'PAYMENT_REQUIRED',
+            userId: w.ownerUserId,
+            auctionId,
+            adId: w.id,
+            vars: {
+              city: w.city,
+              slot: w.currentRank ?? 0,
+              amount: Number(w.highestBidAmount ?? result.auction.startingBid),
+              businessName: w.businessName,
+            },
+            bypassThrottle: true,
+          });
+        }
       }
       for (const o of result.outside) {
         await this.notifications.emitEvent({
           eventKey: 'OUTSIDE_TOP_50',
+          userId: o.ownerUserId,
+          auctionId,
+          adId: o.id,
+          vars: { city: o.city, rank: o.currentRank ?? 0, businessName: o.businessName },
+          bypassThrottle: true,
+        });
+        await this.notifications.emitEvent({
+          eventKey: 'WINNER_NOT_SELECTED',
           userId: o.ownerUserId,
           auctionId,
           adId: o.id,
@@ -2340,5 +2768,443 @@ export class MarketplaceService implements OnModuleInit {
         .join(','),
     );
     return [header, ...lines].join('\n');
+  }
+
+  // ---------------- SOCIAL ENGAGEMENT, COMMENTS, RATINGS & SAVED ADS ----------------
+
+  async toggleAdLike(user: AuthenticatedUser, adId: string) {
+    const [ad, dbUser] = await Promise.all([
+      this.prisma.marketplaceAd.findUnique({ where: { id: adId } }),
+      this.prisma.user.findUnique({ where: { id: user.userId }, select: { displayName: true, avatarUrl: true } }),
+    ]);
+    if (!ad) throw new NotFoundException('Advertisement not found');
+    const existing = await this.prisma.adSocialInteraction.findUnique({
+      where: { adId_userId: { adId, userId: user.userId } },
+    });
+    const nextLiked = !(existing?.liked ?? false);
+    await this.prisma.adSocialInteraction.upsert({
+      where: { adId_userId: { adId, userId: user.userId } },
+      create: {
+        adId,
+        userId: user.userId,
+        userName: dbUser?.displayName || 'Merchant',
+        userAvatarUrl: dbUser?.avatarUrl ?? null,
+        liked: nextLiked,
+      },
+      update: {
+        liked: nextLiked,
+        userName: dbUser?.displayName || existing?.userName || 'Merchant',
+        userAvatarUrl: dbUser?.avatarUrl ?? existing?.userAvatarUrl ?? null,
+      },
+    });
+    const likesCount = await this.prisma.adSocialInteraction.count({ where: { adId, liked: true, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: adId }, data: { likesCount } });
+    return { liked: nextLiked, likesCount };
+  }
+
+  async toggleAdSave(user: AuthenticatedUser, adId: string) {
+    const [ad, dbUser] = await Promise.all([
+      this.prisma.marketplaceAd.findUnique({ where: { id: adId } }),
+      this.prisma.user.findUnique({ where: { id: user.userId }, select: { displayName: true, avatarUrl: true } }),
+    ]);
+    if (!ad) throw new NotFoundException('Advertisement not found');
+    const existing = await this.prisma.adSocialInteraction.findUnique({
+      where: { adId_userId: { adId, userId: user.userId } },
+    });
+    const nextSaved = !(existing?.saved ?? false);
+    await this.prisma.adSocialInteraction.upsert({
+      where: { adId_userId: { adId, userId: user.userId } },
+      create: {
+        adId,
+        userId: user.userId,
+        userName: dbUser?.displayName || 'Merchant',
+        userAvatarUrl: dbUser?.avatarUrl ?? null,
+        saved: nextSaved,
+      },
+      update: { saved: nextSaved },
+    });
+    const savesCount = await this.prisma.adSocialInteraction.count({ where: { adId, saved: true, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: adId }, data: { savesCount } });
+    return { saved: nextSaved, savesCount };
+  }
+
+  async rateAd(user: AuthenticatedUser, adId: string, dto: RateAdDto) {
+    const [ad, dbUser] = await Promise.all([
+      this.prisma.marketplaceAd.findUnique({ where: { id: adId } }),
+      this.prisma.user.findUnique({ where: { id: user.userId }, select: { displayName: true, avatarUrl: true } }),
+    ]);
+    if (!ad) throw new NotFoundException('Advertisement not found');
+    await this.prisma.adSocialInteraction.upsert({
+      where: { adId_userId: { adId, userId: user.userId } },
+      create: {
+        adId,
+        userId: user.userId,
+        userName: dbUser?.displayName || 'Merchant',
+        userAvatarUrl: dbUser?.avatarUrl ?? null,
+        rating: dto.rating,
+        reviewText: dto.reviewText?.trim() || null,
+      },
+      update: {
+        rating: dto.rating,
+        reviewText: dto.reviewText?.trim() || null,
+        userName: dbUser?.displayName || 'Merchant',
+      },
+    });
+    const agg = await this.prisma.adSocialInteraction.aggregate({
+      where: { adId, rating: { not: null }, status: 'ACTIVE' },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+    const ratingAvg = Number((agg._avg.rating ?? 0).toFixed(2));
+    const ratingsCount = agg._count.rating ?? 0;
+    await this.prisma.marketplaceAd.update({
+      where: { id: adId },
+      data: { ratingAvg, ratingsCount },
+    });
+    return { rating: dto.rating, ratingAvg, ratingsCount };
+  }
+
+  async listAdComments(adId: string, limit = 25, offset = 0) {
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const safeOffset = Math.max(0, offset);
+    const topLevel = await this.prisma.adComment.findMany({
+      where: { adId, status: 'ACTIVE', parentId: null },
+      orderBy: { createdAt: 'desc' },
+      take: safeLimit,
+      skip: safeOffset,
+    });
+    const parentIds = topLevel.map((c) => c.id);
+    const replies = parentIds.length > 0
+      ? await this.prisma.adComment.findMany({
+          where: { adId, status: 'ACTIVE', parentId: { in: parentIds } },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
+    const replyMap = new Map<string, typeof replies>();
+    for (const r of replies) {
+      if (!r.parentId) continue;
+      const arr = replyMap.get(r.parentId) ?? [];
+      arr.push(r);
+      replyMap.set(r.parentId, arr);
+    }
+    const total = await this.prisma.adComment.count({ where: { adId, status: 'ACTIVE', parentId: null } });
+    return {
+      total,
+      comments: topLevel.map((c) => ({ ...c, replies: replyMap.get(c.id) ?? [] })),
+    };
+  }
+
+  async createAdComment(user: AuthenticatedUser, adId: string, dto: CreateAdCommentDto) {
+    const [ad, dbUser] = await Promise.all([
+      this.prisma.marketplaceAd.findUnique({ where: { id: adId } }),
+      this.prisma.user.findUnique({ where: { id: user.userId }, select: { displayName: true, avatarUrl: true } }),
+    ]);
+    if (!ad) throw new NotFoundException('Advertisement not found');
+    const created = await this.prisma.adComment.create({
+      data: {
+        adId,
+        userId: user.userId,
+        userName: dbUser?.displayName || 'Shopkeeper',
+        userAvatarUrl: dbUser?.avatarUrl ?? null,
+        parentId: dto.parentId?.trim() || null,
+        text: dto.text.trim(),
+        status: 'ACTIVE',
+      },
+    });
+    const commentsCount = await this.prisma.adComment.count({ where: { adId, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: adId }, data: { commentsCount } });
+    return { comment: created, commentsCount };
+  }
+
+  async toggleCommentLike(user: AuthenticatedUser, commentId: string) {
+    const comment = await this.prisma.adComment.findUnique({ where: { id: commentId } });
+    if (!comment || comment.status !== 'ACTIVE') throw new NotFoundException('Comment not found');
+    const existing = await this.prisma.adCommentLike.findUnique({
+      where: { commentId_userId: { commentId, userId: user.userId } },
+    });
+    let liked = false;
+    if (existing) {
+      await this.prisma.adCommentLike.delete({ where: { id: existing.id } });
+    } else {
+      await this.prisma.adCommentLike.create({ data: { commentId, userId: user.userId } });
+      liked = true;
+    }
+    const likesCount = await this.prisma.adCommentLike.count({ where: { commentId } });
+    await this.prisma.adComment.update({ where: { id: commentId }, data: { likesCount } });
+    return { liked, likesCount };
+  }
+
+  async deleteOwnComment(user: AuthenticatedUser, commentId: string) {
+    const comment = await this.prisma.adComment.findUnique({ where: { id: commentId } });
+    if (!comment) throw new NotFoundException('Comment not found');
+    if (comment.userId !== user.userId) throw new ForbiddenException('You can delete only your own comments.');
+    await this.prisma.adComment.update({ where: { id: commentId }, data: { status: 'DELETED' } });
+    const commentsCount = await this.prisma.adComment.count({ where: { adId: comment.adId, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: comment.adId }, data: { commentsCount } });
+    return { deleted: true, commentsCount };
+  }
+
+  async reportComment(user: AuthenticatedUser, commentId: string, dto: ReportAdCommentDto) {
+    const comment = await this.prisma.adComment.findUnique({ where: { id: commentId } });
+    if (!comment) throw new NotFoundException('Comment not found');
+    const updated = await this.prisma.adComment.update({
+      where: { id: commentId },
+      data: { status: 'REPORTED', reportedReason: `${dto.reason} (by ${user.userId})` },
+    });
+    const commentsCount = await this.prisma.adComment.count({ where: { adId: comment.adId, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: comment.adId }, data: { commentsCount } });
+    return updated;
+  }
+
+  async getMySavedAds(user: AuthenticatedUser) {
+    const saved = await this.prisma.adSocialInteraction.findMany({
+      where: { userId: user.userId, saved: true, status: 'ACTIVE' },
+      include: { ad: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+    return saved.map((s) => ({
+      ...s.ad,
+      originalPrice: s.ad.originalPrice != null ? Number(s.ad.originalPrice) : null,
+      offerPrice: s.ad.offerPrice != null ? Number(s.ad.offerPrice) : null,
+      highestBidAmount: s.ad.highestBidAmount != null ? Number(s.ad.highestBidAmount) : null,
+      ratingAvg: Number(s.ad.ratingAvg ?? 0),
+    }));
+  }
+
+  // ---------------- ADMIN ADVANCED CONTROLS: MERGE, BLOCK SLOT, VERIFY BADGE, BUILDERS & CHARTS ----------------
+
+  async adminMergeGeoLocations(actorId: string, dto: MergeGeoLocationDto) {
+    if (dto.sourceId === dto.targetId) throw new BadRequestException('Source and target locations must differ');
+    const [src, dst] = await Promise.all([
+      this.prisma.geoLocation.findUnique({ where: { id: dto.sourceId } }),
+      this.prisma.geoLocation.findUnique({ where: { id: dto.targetId } }),
+    ]);
+    if (!src || !dst) throw new NotFoundException('Location not found');
+
+    const srcPins = Array.isArray(src.pinCodesJson) ? (src.pinCodesJson as string[]) : [];
+    const dstPins = Array.isArray(dst.pinCodesJson) ? (dst.pinCodesJson as string[]) : [];
+    const mergedPins = [...new Set([...dstPins, ...srcPins])];
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.adAuction.updateMany({
+        where: { geoLocationId: src.id },
+        data: { geoLocationId: dst.id, normalizedGeoKey: dst.normalizedKey },
+      });
+      await tx.marketplaceAd.updateMany({
+        where: { geoLocationId: src.id },
+        data: { geoLocationId: dst.id, normalizedGeoKey: dst.normalizedKey, city: dst.city, district: dst.district, state: dst.state },
+      });
+      await tx.business.updateMany({
+        where: { geoLocationId: src.id },
+        data: { geoLocationId: dst.id, city: dst.city, districtName: dst.district, stateName: dst.state },
+      });
+      await tx.adSlotRequest.updateMany({
+        where: { geoLocationId: src.id },
+        data: { geoLocationId: dst.id, cityName: dst.city },
+      });
+      await tx.geoLocation.update({
+        where: { id: dst.id },
+        data: { pinCodesJson: mergedPins },
+      });
+      await tx.geoLocation.update({
+        where: { id: src.id },
+        data: { isActive: false, mergedIntoId: dst.id },
+      });
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'UPDATE',
+      entityType: 'GeoLocation',
+      entityId: dst.id,
+      after: { mergedSourceId: src.id, mergedSourceKey: src.normalizedKey },
+    });
+    return { mergedInto: dst, disabledSourceId: src.id };
+  }
+
+  async adminGetLocationUsers(geoLocationId: string) {
+    const loc = await this.prisma.geoLocation.findUnique({ where: { id: geoLocationId } });
+    if (!loc) throw new NotFoundException('Location not found');
+    const [businesses, activeAdvertisers] = await Promise.all([
+      this.prisma.business.findMany({
+        where: {
+          OR: [
+            { geoLocationId },
+            { city: { equals: loc.city, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, name: true, city: true, districtName: true, stateName: true, pinCode: true, ownerMobile: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.marketplaceAd.findMany({
+        where: { geoLocationId },
+        select: { businessId: true, businessName: true, title: true, currentRank: true, lifecycleStatus: true },
+        distinct: ['businessId'],
+      }),
+    ]);
+    return { location: loc, registeredCount: businesses.length, activeAdvertiserCount: activeAdvertisers.length, businesses, activeAdvertisers };
+  }
+
+  async adminToggleVerifiedBadge(actorId: string, adId: string, verified: boolean) {
+    const updated = await this.prisma.marketplaceAd.update({
+      where: { id: adId },
+      data: { verifiedBadge: verified },
+    });
+    await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'MarketplaceAd', entityId: adId, after: { verifiedBadge: verified } });
+    return updated;
+  }
+
+  async adminTemporarilyBlockSlot(actorId: string, auctionId: string, slotNumber: number, reason = 'Temporarily blocked by Admin') {
+    const existing = await this.prisma.adSlotReservation.findFirst({
+      where: { auctionId, slotNumber, status: { not: 'RELEASED' } },
+    });
+    if (existing && existing.status === 'CONFIRMED') {
+      throw new ConflictException(`Slot #${slotNumber} holds a confirmed winner. Release it first.`);
+    }
+    const auction = await this.prisma.adAuction.findUnique({ where: { id: auctionId } });
+    if (!auction) throw new NotFoundException('Auction not found');
+    const sampleAd = await this.prisma.marketplaceAd.findFirst({ where: { auctionId } });
+    if (!sampleAd) throw new BadRequestException('Auction has no participating ad record to bind slot lock');
+
+    const blocked = existing
+      ? await this.prisma.adSlotReservation.update({
+          where: { id: existing.id },
+          data: { status: 'BLOCKED', conflictNote: reason },
+        })
+      : await this.prisma.adSlotReservation.create({
+          data: {
+            auctionId,
+            slotNumber,
+            adId: sampleAd.id,
+            businessId: sampleAd.businessId,
+            userId: actorId,
+            bidAmount: 0,
+            status: 'BLOCKED',
+            paymentStatus: 'UNPAID',
+            conflictNote: reason,
+          },
+        });
+    await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'AdSlotReservation', entityId: blocked.id, after: { slotNumber, status: 'BLOCKED', reason } });
+    return blocked;
+  }
+
+  async adminGetMarketplaceConfig() {
+    await this.ensureSeeded();
+    return (await this.prisma.adMarketplaceConfig.findUnique({ where: { id: 'default' } })) ?? {
+      id: 'default',
+      ...DEFAULT_AD_MARKETPLACE_CONFIG,
+      schemaVersion: 1,
+    };
+  }
+
+  async adminUpdateMarketplaceConfig(actorId: string, dto: UpdateMarketplaceConfigDto) {
+    const cur = await this.adminGetMarketplaceConfig();
+    const bumpSchema = dto.formSchemaJson !== undefined ? (cur.schemaVersion ?? 1) + 1 : (cur.schemaVersion ?? 1);
+    const updated = await this.prisma.adMarketplaceConfig.upsert({
+      where: { id: 'default' },
+      create: {
+        id: 'default',
+        pageBuilderJson: (dto.pageBuilderJson ?? DEFAULT_AD_MARKETPLACE_CONFIG.pageBuilderJson) as object,
+        formSchemaJson: (dto.formSchemaJson ?? DEFAULT_AD_MARKETPLACE_CONFIG.formSchemaJson) as object,
+        top5ConfigJson: (dto.top5ConfigJson ?? DEFAULT_AD_MARKETPLACE_CONFIG.top5ConfigJson) as object,
+        schemaVersion: bumpSchema,
+        updatedByUserId: actorId,
+      },
+      update: {
+        ...(dto.pageBuilderJson ? { pageBuilderJson: dto.pageBuilderJson as object } : {}),
+        ...(dto.formSchemaJson ? { formSchemaJson: dto.formSchemaJson as object } : {}),
+        ...(dto.top5ConfigJson ? { top5ConfigJson: dto.top5ConfigJson as object } : {}),
+        schemaVersion: bumpSchema,
+        updatedByUserId: actorId,
+      },
+    });
+    await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'AdMarketplaceConfig', entityId: 'default', after: { schemaVersion: bumpSchema } });
+    return updated;
+  }
+
+  async adminListComments(status?: string) {
+    return this.prisma.adComment.findMany({
+      where: status ? { status } : {},
+      include: { ad: { select: { title: true, businessName: true, city: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async adminModerateComment(actorId: string, commentId: string, dto: ModerateCommentDto) {
+    const updated = await this.prisma.adComment.update({
+      where: { id: commentId },
+      data: { status: dto.status },
+    });
+    const commentsCount = await this.prisma.adComment.count({ where: { adId: updated.adId, status: 'ACTIVE' } });
+    await this.prisma.marketplaceAd.update({ where: { id: updated.adId }, data: { commentsCount } });
+    await this.audit.log({ userId: actorId, action: 'UPDATE', entityType: 'AdComment', entityId: commentId, after: { status: dto.status } });
+    return updated;
+  }
+
+  async adminGetAnalyticsCharts() {
+    await this.ensureSeeded();
+    const [cityPerf, revenueByAuction, recentBids, top5Ads, stateCount, usersCount, scheduledAuctions, refundsCompletedSum] = await Promise.all([
+      this.prisma.marketplaceAd.groupBy({
+        by: ['city', 'normalizedGeoKey'],
+        _count: { id: true },
+        _sum: { impressionsCount: true, clicksCount: true, whatsappClicksCount: true, callClicksCount: true, likesCount: true, commentsCount: true },
+        orderBy: { _sum: { impressionsCount: 'desc' } },
+        take: 15,
+      }),
+      this.prisma.adPaymentTransaction.groupBy({
+        by: ['auctionId'],
+        where: { status: 'SUCCESS' },
+        _sum: { amount: true },
+        _count: { id: true },
+      }),
+      this.prisma.adAuctionBid.findMany({
+        orderBy: { serverTimestamp: 'desc' },
+        take: 20,
+        include: { ad: { select: { businessName: true, city: true, title: true } } },
+      }),
+      this.prisma.marketplaceAd.findMany({
+        where: { currentRank: { lte: 5 }, lifecycleStatus: { in: ['AD_LIVE', 'IN_AUCTION', 'PAYMENT_VERIFIED', 'ADMIN_APPROVED'] } },
+        orderBy: [{ normalizedGeoKey: 'asc' }, { currentRank: 'asc' }],
+        take: 40,
+      }),
+      this.prisma.geoLocation.count({ where: { isActive: true, level: 'STATE' } }),
+      this.prisma.user.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.adAuction.count({ where: { lifecycleStatus: 'SCHEDULED' } }),
+      this.prisma.adRefundRequest.aggregate({ where: { status: 'COMPLETED' }, _sum: { amount: true } }),
+    ]);
+
+    const auctionsMap = new Map(
+      (await this.prisma.adAuction.findMany({ select: { id: true, title: true, normalizedGeoKey: true } })).map((a) => [a.id, a]),
+    );
+
+    return {
+      totals: {
+        totalStates: stateCount,
+        registeredUsers: usersCount,
+        scheduledAuctions,
+        refundedAmount: Number(refundsCompletedSum._sum.amount ?? 0),
+      },
+      cityEngagementChart: cityPerf.map((c) => ({
+        city: c.city,
+        normalizedGeoKey: c.normalizedGeoKey,
+        adsCount: c._count.id,
+        impressions: c._sum.impressionsCount ?? 0,
+        clicks: c._sum.clicksCount ?? 0,
+        whatsappClicks: c._sum.whatsappClicksCount ?? 0,
+        callClicks: c._sum.callClicksCount ?? 0,
+        likes: c._sum.likesCount ?? 0,
+        comments: c._sum.commentsCount ?? 0,
+      })),
+      revenueChart: revenueByAuction.map((r) => ({
+        auctionId: r.auctionId,
+        auctionTitle: auctionsMap.get(r.auctionId)?.title ?? r.auctionId,
+        revenue: Number(r._sum.amount ?? 0),
+        paidCount: r._count.id,
+      })),
+      recentBidActivity: recentBids.map((b) => ({ ...b, amount: Number(b.amount) })),
+      top5Monitor: top5Ads.map((a) => ({ ...a, highestBidAmount: a.highestBidAmount != null ? Number(a.highestBidAmount) : 0 })),
+    };
   }
 }

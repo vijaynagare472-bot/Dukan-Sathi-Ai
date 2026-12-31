@@ -6,11 +6,14 @@ import {
   Bell,
   CheckCircle2,
   CreditCard,
+  Crown,
   Download,
   Edit3,
   Eye,
   Gavel,
+  GitMerge,
   Globe2,
+  LayoutTemplate,
   MapPin,
   PauseCircle,
   PlayCircle,
@@ -20,12 +23,26 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { API_BASE, apiFetch } from '../api';
+import { MarketplaceAnalyticsView } from './MarketplaceAnalyticsView';
+import { MarketplaceBuildersTab } from './MarketplaceBuildersTab';
 
 type Rec = Record<string, any>;
-type SubTab = 'dashboard' | 'geo' | 'auctions' | 'slots' | 'ads' | 'payments' | 'notifications' | 'more';
+type SubTab =
+  | 'dashboard'
+  | 'geo'
+  | 'auctions'
+  | 'slots'
+  | 'ads'
+  | 'page-builder'
+  | 'form-builder'
+  | 'top5-comments'
+  | 'payments'
+  | 'notifications'
+  | 'more';
 
 interface Props {
   token: string;
@@ -38,6 +55,11 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
   const [loading, setLoading] = useState(false);
 
   const [dashboard, setDashboard] = useState<Rec>({});
+  const [chartsData, setChartsData] = useState<Rec | null>(null);
+  const [mktConfig, setMktConfig] = useState<Rec>({});
+  const [adminComments, setAdminComments] = useState<Rec[]>([]);
+  const [geoUsersModal, setGeoUsersModal] = useState<Rec | null>(null);
+  const [mergeForm, setMergeForm] = useState({ sourceId: '', targetId: '' });
   const [geoData, setGeoData] = useState<{ allowedGeoLevels: string[]; locations: Rec[] }>({
     allowedGeoLevels: ['STATE', 'DISTRICT', 'CITY'],
     locations: [],
@@ -80,6 +102,10 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
     startsAt: new Date(Date.now() - 60000).toISOString().slice(0, 16),
     endsAt: new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 16),
     lifecycleStatus: 'BIDDING_LIVE',
+    lateBidExtensionTriggerSec: 120,
+    extensionDurationSec: 120,
+    maxExtensions: 5,
+    resultProcessingDurationSec: 600,
   });
   const [extraSlotsInput, setExtraSlotsInput] = useState<Record<string, number>>({});
 
@@ -101,8 +127,12 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
       setLoading(true);
       try {
         if (tabToLoad === 'dashboard') {
-          const d = await apiFetch<Rec>('/admin/marketplace/dashboard', {}, token);
+          const [d, ch] = await Promise.all([
+            apiFetch<Rec>('/admin/marketplace/dashboard', {}, token),
+            apiFetch<Rec>('/admin/marketplace/analytics-charts', {}, token),
+          ]);
           setDashboard(d);
+          setChartsData(ch);
         } else if (tabToLoad === 'geo') {
           const g = await apiFetch<{ allowedGeoLevels: string[]; locations: Rec[] }>('/admin/marketplace/geo', {}, token);
           setGeoData(g);
@@ -130,6 +160,15 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
           if (adSearch.trim()) qs.set('search', adSearch.trim());
           const rows = await apiFetch<Rec[]>(`/admin/marketplace/ads?${qs.toString()}`, {}, token);
           setAds(rows);
+        } else if (tabToLoad === 'page-builder' || tabToLoad === 'form-builder' || tabToLoad === 'top5-comments') {
+          const [cfg, ch, cmts] = await Promise.all([
+            apiFetch<Rec>('/admin/marketplace/config', {}, token),
+            apiFetch<Rec>('/admin/marketplace/analytics-charts', {}, token),
+            apiFetch<Rec[]>('/admin/marketplace/comments', {}, token),
+          ]);
+          setMktConfig(cfg);
+          setChartsData(ch);
+          setAdminComments(cmts);
         } else if (tabToLoad === 'payments') {
           const p = await apiFetch<Rec>('/admin/marketplace/payments', {}, token);
           setPaymentsData(p);
@@ -179,14 +218,17 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
       <div className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         {(
           [
-            ['dashboard', 'A. Overview', <BarChart3 size={14} key="a" />],
-            ['geo', 'B. City & Geo', <MapPin size={14} key="b" />],
-            ['auctions', 'C. Auctions & Slots', <Gavel size={14} key="c" />],
-            ['slots', 'D. 50-Slot Matrix', <Award size={14} key="d" />],
-            ['ads', 'E. Ad Moderation', <Eye size={14} key="e" />],
-            ['payments', 'F. Payments & Refunds', <CreditCard size={14} key="f" />],
-            ['notifications', 'G. Notifications (17)', <Bell size={14} key="g" />],
-            ['more', 'H. Categories, Reports & Audit', <ShieldAlert size={14} key="h" />],
+            ['dashboard', 'Overview & Charts', <BarChart3 size={14} key="dash" />],
+            ['geo', 'A. All-India Locations', <MapPin size={14} key="a" />],
+            ['auctions', 'B. Auction Rules', <Gavel size={14} key="b" />],
+            ['slots', 'C. 1–50 Slot Grid', <Award size={14} key="c" />],
+            ['ads', 'D. Ad Moderation', <Eye size={14} key="d" />],
+            ['page-builder', 'E. Ad Page Builder', <LayoutTemplate size={14} key="e" />],
+            ['form-builder', 'F. Form Builder', <Edit3 size={14} key="f" />],
+            ['top5-comments', 'G. Top 5 & Comments', <Crown size={14} key="g" />],
+            ['payments', 'H. Payments & Refunds', <CreditCard size={14} key="h" />],
+            ['notifications', 'I. Notifications (25)', <Bell size={14} key="i" />],
+            ['more', 'J. Fraud, Categories & Audit', <ShieldAlert size={14} key="j" />],
           ] as Array<[SubTab, string, ReactNode]>
         ).map(([id, label, icon]) => (
           <button
@@ -210,30 +252,21 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
         </button>
       </div>
 
-      {/* SECTION A: DASHBOARD */}
-      {subTab === 'dashboard' && (
-        <div className="grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12 }}>
-          {[
-            ['Total Advertisers', dashboard.totalAdvertisers ?? 0, 'Unique shops participating'],
-            ['Active Auctions', dashboard.activeAuctions ?? 0, 'Registration + Live auctions'],
-            ['Cities Managed', dashboard.totalCities ?? 0, 'Normalized geo targets'],
-            ['Total Auction Slots', dashboard.totalSlots ?? 0, `Occupied ${dashboard.occupiedSlots ?? 0} • Free ${dashboard.availableSlots ?? 0}`],
-            ['Total Bids Placed', dashboard.totalBids ?? 0, 'Atomic Postgres-locked bids'],
-            ['Collected Revenue', `₹${Number(dashboard.collectedRevenue ?? 0).toLocaleString('en-IN')}`, 'Verified Razorpay + UPI'],
-            ['Pending Payments', dashboard.pendingPayments ?? 0, 'Awaiting verification/payment'],
-            ['Pending Refunds', dashboard.pendingRefunds ?? 0, 'Requires Payment Manager approval'],
-            ['Live Running Ads', dashboard.liveAds ?? 0, 'Showing in city carousels'],
-            ['Expired Ads', dashboard.expiredAds ?? 0, 'Completed campaign periods'],
-            ['Open Abuse Reports', dashboard.openReports ?? 0, 'User moderation queue'],
-            ['Slot Requests', dashboard.pendingSlotRequests ?? 0, 'Pending extra-slot petitions'],
-          ].map(([k, v, sub]) => (
-            <div key={String(k)} className="card">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{k}</div>
-              <div style={{ fontSize: 26, fontWeight: 700, margin: '6px 0' }}>{v}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{sub}</div>
-            </div>
-          ))}
-        </div>
+      {/* DASHBOARD & ANALYTICS CHARTS */}
+      {subTab === 'dashboard' && <MarketplaceAnalyticsView dashboard={dashboard} charts={chartsData} />}
+
+      {/* BUILDERS & TOP-5 / COMMENTS MODULES */}
+      {(subTab === 'page-builder' || subTab === 'form-builder' || subTab === 'top5-comments') && (
+        <MarketplaceBuildersTab
+          key={`${subTab}-${mktConfig?.schemaVersion ?? 1}`}
+          mode={subTab}
+          token={token}
+          config={mktConfig}
+          top5Monitor={chartsData?.top5Monitor ?? []}
+          comments={adminComments}
+          onReload={() => loadSection(subTab)}
+          onToast={onToast}
+        />
       )}
 
       {/* SECTION B: CITY & GEO MANAGEMENT */}
@@ -352,7 +385,21 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                             </span>
                           )}
                         </td>
-                        <td>
+                        <td style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            className="btn ghost"
+                            style={{ padding: '4px 9px', fontSize: 12 }}
+                            onClick={async () => {
+                              try {
+                                const res = await apiFetch<Rec>(`/admin/marketplace/geo/${l.id}/users`, {}, token);
+                                setGeoUsersModal(res);
+                              } catch (e) {
+                                onToast((e as Error).message);
+                              }
+                            }}
+                          >
+                            <Users size={12} /> Shops
+                          </button>
                           <button
                             className="btn ghost"
                             style={{ padding: '4px 9px', fontSize: 12 }}
@@ -375,6 +422,68 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
               </table>
             </div>
           </div>
+
+          <div className="card">
+            <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <GitMerge size={15} /> Merge Duplicate Geo Location Safely
+            </h3>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+              <select value={mergeForm.sourceId} onChange={(e) => setMergeForm({ ...mergeForm, sourceId: e.target.value })} style={{ minWidth: 220 }}>
+                <option value="">Duplicate Source Location...</option>
+                {geoData.locations.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.city} ({g.state} • {g.normalizedKey})
+                  </option>
+                ))}
+              </select>
+              <span>→</span>
+              <select value={mergeForm.targetId} onChange={(e) => setMergeForm({ ...mergeForm, targetId: e.target.value })} style={{ minWidth: 220 }}>
+                <option value="">Canonical Target Location...</option>
+                {geoData.locations.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.city} ({g.state} • {g.normalizedKey})
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn primary"
+                onClick={() =>
+                  onConfirm('Merge Geo Locations?', 'Reassign all auctions, ads, businesses and PINs from duplicate source to canonical target?', async () => {
+                    await apiFetch('/admin/marketplace/geo/merge', { method: 'POST', body: JSON.stringify(mergeForm) }, token);
+                    onToast('Merged duplicate location safely.');
+                    setMergeForm({ sourceId: '', targetId: '' });
+                    await loadSection('geo');
+                  })
+                }
+              >
+                <GitMerge size={14} /> Merge Locations
+              </button>
+            </div>
+          </div>
+
+          {geoUsersModal && (
+            <div className="modal-backdrop" onClick={() => setGeoUsersModal(null)}>
+              <div className="modal-card" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+                <h3 className="section-title">
+                  Registered Shops & Advertisers in {geoUsersModal.location?.city}
+                </h3>
+                <p style={{ fontSize: 13, color: 'var(--muted)' }}>
+                  Registered Shops: <strong>{geoUsersModal.registeredCount ?? 0}</strong> • Active Advertisers:{' '}
+                  <strong>{geoUsersModal.activeAdvertiserCount ?? 0}</strong>
+                </p>
+                <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+                  {(geoUsersModal.businesses ?? []).map((b: Rec) => (
+                    <div key={b.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
+                      <strong>{b.name}</strong> — {b.city}, {b.districtName ?? ''}, {b.stateName ?? ''} ({b.pinCode})
+                    </div>
+                  ))}
+                </div>
+                <button className="btn ghost" style={{ marginTop: 12 }} onClick={() => setGeoUsersModal(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -425,6 +534,26 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                 <option value="REGISTRATION_OPEN">REGISTRATION_OPEN</option>
                 <option value="SCHEDULED">SCHEDULED</option>
               </select>
+              <input
+                type="number"
+                placeholder="Anti-Snipe Trigger (sec)"
+                title="Trigger anti-sniping extension when bid arrives in last N sec"
+                value={newAuction.lateBidExtensionTriggerSec}
+                onChange={(e) => setNewAuction({ ...newAuction, lateBidExtensionTriggerSec: Number(e.target.value) })}
+              />
+              <input
+                type="number"
+                placeholder="Extend Duration (sec)"
+                value={newAuction.extensionDurationSec}
+                onChange={(e) => setNewAuction({ ...newAuction, extensionDurationSec: Number(e.target.value) })}
+              />
+              <input
+                type="number"
+                placeholder="Result Processing (sec)"
+                title="10 minutes = 600 seconds"
+                value={newAuction.resultProcessingDurationSec}
+                onChange={(e) => setNewAuction({ ...newAuction, resultProcessingDurationSec: Number(e.target.value) })}
+              />
             </div>
             <button
               className="btn primary"
@@ -519,6 +648,16 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                             <PauseCircle size={13} /> Pause
                           </button>
                         )}
+                        <button
+                          className="btn ghost"
+                          onClick={async () => {
+                            await apiFetch(`/admin/marketplace/auctions/${a.id}/transition`, { method: 'POST', body: JSON.stringify({ action: 'START_PROCESSING' }) }, token);
+                            onToast('Started 10-minute Result Processing countdown.');
+                            await loadSection('auctions');
+                          }}
+                        >
+                          10m Process
+                        </button>
                         <button
                           className="btn primary"
                           onClick={() =>
@@ -699,6 +838,53 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
           </div>
 
           <div className="card">
+            <h3 className="section-title">Interactive Numbered 1–{slotsData.auction?.slotCapacity ?? 50} Slot Grid (Click Slot to Block/Audit)</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 8, marginBottom: 16 }}>
+              {Array.from({ length: Number(slotsData.auction?.slotCapacity ?? 50) }, (_, idx) => {
+                const slotNo = idx + 1;
+                const res = (slotsData.reservations ?? []).find((r: Rec) => Number(r.slotNumber) === slotNo && r.status !== 'RELEASED');
+                const st = res?.status ?? 'AVAILABLE';
+                const bg =
+                  st === 'CONFIRMED'
+                    ? '#065F46'
+                    : st === 'BLOCKED'
+                      ? '#7F1D1D'
+                      : st === 'PROVISIONAL'
+                        ? '#92400E'
+                        : slotNo <= 5
+                          ? '#4C1D95'
+                          : 'var(--bg)';
+                return (
+                  <button
+                    key={slotNo}
+                    className="btn"
+                    style={{
+                      padding: '8px 4px',
+                      background: bg,
+                      color: st === 'AVAILABLE' && slotNo > 5 ? 'var(--text)' : '#FFF',
+                      border: slotNo <= 5 ? '1px solid #F59E0B' : '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      fontSize: 11,
+                    }}
+                    title={res ? `Slot #${slotNo}: ${res.ad?.businessName ?? ''} (${st})` : `Slot #${slotNo}: Click to temporarily block`}
+                    onClick={() => {
+                      if (!selectedAuctionId || st === 'CONFIRMED') return;
+                      onConfirm(`Temporarily Block Slot #${slotNo}?`, `Mark Slot #${slotNo} as BLOCKED in ${slotsData.auction?.title ?? 'auction'}?`, async () => {
+                        await apiFetch(`/admin/marketplace/auctions/${selectedAuctionId}/slots/${slotNo}/block`, { method: 'POST', body: JSON.stringify({ reason: 'Admin hold from matrix' }) }, token);
+                        onToast(`Slot #${slotNo} blocked.`);
+                        const s = await apiFetch<Rec>(`/admin/marketplace/auctions/${selectedAuctionId}/slots`, {}, token);
+                        setSlotsData(s);
+                      });
+                    }}
+                  >
+                    <strong>#{slotNo}{slotNo <= 5 ? ' ★' : ''}</strong>
+                    <span style={{ fontSize: 9.5, opacity: 0.9 }}>{st.slice(0, 7)}</span>
+                  </button>
+                );
+              })}
+            </div>
             <h3 className="section-title">Slot Reservations ({slotsData.reservations?.length ?? 0})</h3>
             <table className="table">
               <thead>
@@ -832,6 +1018,16 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                         👁 {ad.impressionsCount} • 👆 {ad.clicksCount} • 💬 {ad.whatsappClicksCount} • 📞 {ad.callClicksCount}
                       </td>
                       <td style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <button
+                          className={`btn ${ad.verifiedBadge ? 'primary' : 'ghost'}`}
+                          onClick={async () => {
+                            await apiFetch(`/admin/marketplace/ads/${ad.id}/verify-badge`, { method: 'POST', body: JSON.stringify({ verified: !ad.verifiedBadge }) }, token);
+                            onToast(`Updated Verified Badge for ${ad.businessName}`);
+                            await loadSection('ads');
+                          }}
+                        >
+                          <Award size={13} /> {ad.verifiedBadge ? 'Verified' : 'Verify'}
+                        </button>
                         <button className="btn ghost" onClick={() => { setPreviewAd(ad); setEditAdForm({ title: ad.title, offerHeadline: ad.offerHeadline, offerDescription: ad.offerDescription }); }}>
                           <Eye size={13} /> Inspect
                         </button>

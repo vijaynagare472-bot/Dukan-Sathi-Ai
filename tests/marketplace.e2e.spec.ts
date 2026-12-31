@@ -737,4 +737,274 @@ describe('City-Wise Ad Auction Marketplace E2E (PostgreSQL)', () => {
     expect(dash.body.collectedRevenue).toBeGreaterThan(0);
     expect(dash.body.totalBids).toBeGreaterThanOrEqual(52);
   }, 90000);
+
+  it('5. 100-bidder concurrency, anti-sniping extension, 10-min processing, v12 social/comments/builders & geo merge', async () => {
+    const jwtSvc = app.get(JwtService);
+    const nashikGeo = await prisma.geoLocation.findFirst({ where: { city: 'Nashik', level: 'CITY' } });
+    expect(nashikGeo).toBeDefined();
+
+    // Update Business 0 location to confirm registration-driven MarketplaceHome location & zero dropdown dependency
+    await request(app.getHttpServer())
+      .patch('/api/v1/businesses/profile')
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .send({
+        stateName: 'Maharashtra',
+        districtName: 'Ahilyanagar',
+        city: 'Sangamner',
+        pinCode: '422605',
+      })
+      .expect(200);
+
+    const homeReg = await request(app.getHttpServer())
+      .get('/api/v1/ad-marketplace/home?city=Pune') // query param MUST be ignored when business profile has Sangamner
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .expect(200);
+    expect(homeReg.body.registeredLocation.city).toBe('Sangamner');
+    expect(homeReg.body.registeredLocation.state).toBe('Maharashtra');
+
+    // Create Nashik auction with 50 slots, 120s late-bid trigger, 600s processing, ending in 45s
+    const endsSoon = new Date(Date.now() + 45_000).toISOString();
+    const auc100Res = await request(app.getHttpServer())
+      .post('/api/v1/admin/marketplace/auctions')
+      .set('Authorization', `Bearer ${auctionManagerToken}`)
+      .send({
+        title: 'Nashik 100-Bidder Concurrency Auction',
+        geoLocationId: nashikGeo!.id,
+        slotCapacity: 50,
+        startingBid: 500,
+        minBidIncrement: 50,
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: endsSoon,
+        lifecycleStatus: 'BIDDING_LIVE',
+        lateBidExtensionTriggerSec: 120,
+        extensionDurationSec: 60,
+        maxExtensions: 3,
+        resultProcessingDurationSec: 600,
+      })
+      .expect(201);
+    const nashikAuctionId = auc100Res.body.id as string;
+
+    // Create 100 Nashik businesses & ads
+    const nashikBidders: Array<{ token: string; userId: string; bizId: string; adId: string }> = [];
+    for (let i = 1; i <= 100; i++) {
+      const u = await prisma.user.create({
+        data: { displayName: `Nashik Trader ${i}`, email: `nashik${i}@dukansathi.in`, status: 'ACTIVE' },
+      });
+      const b = await prisma.business.create({
+        data: {
+          name: `Nashik Store ${i}`,
+          ownerUserId: u.id,
+          businessType: 'retail',
+          stateName: 'Maharashtra',
+          districtName: 'Nashik',
+          city: 'Nashik',
+          geoLocationId: nashikGeo!.id,
+          pinCode: '422001',
+        },
+      });
+      await prisma.businessMember.create({ data: { businessId: b.id, userId: u.id, role: 'OWNER', isActive: true } });
+      const tok = jwtSvc.sign({ sub: u.id, businessId: b.id, role: 'OWNER' });
+      const ad = await prisma.marketplaceAd.create({
+        data: {
+          auctionId: nashikAuctionId,
+          geoLocationId: nashikGeo!.id,
+          normalizedGeoKey: nashikGeo!.normalizedKey,
+          businessId: b.id,
+          ownerUserId: u.id,
+          title: `Nashik Mega Offer ${i}`,
+          businessName: `Nashik Store ${i}`,
+          businessCategory: 'Retail',
+          businessSubcategory: 'Supermarket',
+          businessDescription: 'Trusted Nashik supermarket open daily.',
+          ownerName: `Nashik Trader ${i}`,
+          businessAddress: 'Main Road, Nashik',
+          pinCode: '422001',
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          mobile: `982200${String(i).padStart(4, '0')}`,
+          whatsappNumber: `982200${String(i).padStart(4, '0')}`,
+          state: 'Maharashtra',
+          district: 'Nashik',
+          city: 'Nashik',
+          offerTitle: `Buy 2 Get 1 Free #${i}`,
+          offerHeadline: `Mega Offer #${i}`,
+          offerDescription: 'Full Nashik promotion with video, photo & GIF assets.',
+          buyXGetY: 'Buy 2 Get 1 Free',
+          openingTime: '09:00',
+          closingTime: '21:30',
+          weeklyHoliday: 'Wednesday',
+          showCallButton: true,
+          showWhatsappButton: true,
+          showDirections: true,
+          mediaGalleryJson: ['https://cdn.example.com/ad1.jpg'],
+          gifUrlsJson: ['https://cdn.example.com/anim1.gif'],
+          videoUrlsJson: [{ videoUrl: 'https://cdn.example.com/v1.mp4', thumbnailUrl: 'https://cdn.example.com/t1.jpg' }],
+          lifecycleStatus: 'IN_AUCTION',
+        },
+      });
+      nashikBidders.push({ token: tok, userId: u.id, bizId: b.id, adId: ad.id });
+    }
+
+    // Concurrent batch bidding across all 100 bidders (batches of 25 parallel HTTP calls)
+    for (let start = 0; start < 100; start += 25) {
+      await Promise.all(
+        nashikBidders.slice(start, start + 25).map((nb, offset) => {
+          const idx = start + offset;
+          return request(app.getHttpServer())
+            .post(`/api/v1/ad-marketplace/auctions/${nashikAuctionId}/bids`)
+            .set('Authorization', `Bearer ${nb.token}`)
+            .send({
+              adId: nb.adId,
+              amount: 500 + idx * 50,
+              clientRequestId: `n100-${idx}`,
+            })
+            .expect(201);
+        }),
+      );
+    }
+
+    // Anti-sniping verification: bids near endsAt MUST have extended the auction at least once (up to maxExtensions=3)
+    const aucAfterBids = await prisma.adAuction.findUnique({ where: { id: nashikAuctionId } });
+    expect(aucAfterBids!.extensionsUsed).toBeGreaterThanOrEqual(1);
+    expect(aucAfterBids!.endsAt.getTime()).toBeGreaterThan(new Date(endsSoon).getTime());
+
+    // Admin transitions -> START_PROCESSING (RESULTS_PROCESSING for 10 minutes) -> CLOSE (TOP 50 vs OUTSIDE_TOP_50)
+    const procRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/marketplace/auctions/${nashikAuctionId}/transition`)
+      .set('Authorization', `Bearer ${auctionManagerToken}`)
+      .send({ action: 'START_PROCESSING' })
+      .expect(201);
+    expect(procRes.body.lifecycleStatus).toBe('RESULTS_PROCESSING');
+    expect(procRes.body.resultProcessingEndsAt).toBeDefined();
+
+    const closeRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/marketplace/auctions/${nashikAuctionId}/transition`)
+      .set('Authorization', `Bearer ${auctionManagerToken}`)
+      .send({ action: 'CLOSE' })
+      .expect(201);
+    expect(closeRes.body.auction.lifecycleStatus).toBe('AUCTION_CLOSED');
+    expect(closeRes.body.winners.length).toBe(50);
+    expect(closeRes.body.outside.length).toBe(50);
+
+    // Check slot blocking by Admin on slot 50 & verify-badge on top ad + publish top 50 for feed verification
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/marketplace/ads/${nashikBidders[99].adId}/verify-badge`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ verified: true })
+      .expect(201);
+    await prisma.marketplaceAd.updateMany({
+      where: { id: { in: closeRes.body.winners.map((w: { id: string }) => w.id) } },
+      data: { lifecycleStatus: 'AD_LIVE', publishedAt: new Date() },
+    });
+
+    const feedRes = await request(app.getHttpServer())
+      .get(`/api/v1/ad-marketplace/public/feed?city=Nashik&auctionId=${nashikAuctionId}`)
+      .expect(200);
+    expect(feedRes.body.slotsGrid.length).toBe(50);
+    expect(feedRes.body.feedAds.length).toBe(50);
+    expect(feedRes.body.feedAds[0].verifiedBadge).toBe(true);
+    expect(feedRes.body.feedAds[0].currentRank).toBe(1);
+
+    // Admin temporary block slot 12 -> marks RESERVED/BLOCKED_BY_ADMIN cleanly
+    const blockRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/marketplace/auctions/${nashikAuctionId}/slots/12/block`)
+      .set('Authorization', `Bearer ${auctionManagerToken}`)
+      .send({ reason: 'Compliance hold test' })
+      .expect(201);
+    expect(blockRes.body.status).toBe('BLOCKED');
+
+    // Social Engagement: Like, Save, Rate, Comment + Reply + Like Comment + Report + Moderate + Saved List
+    const topAdId = nashikBidders[99].adId;
+    const likeRes = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/ads/${topAdId}/like`)
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .expect(201);
+    expect(likeRes.body.liked).toBe(true);
+    expect(likeRes.body.likesCount).toBe(1);
+
+    const saveRes = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/ads/${topAdId}/save`)
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .expect(201);
+    expect(saveRes.body.saved).toBe(true);
+
+    const savedList = await request(app.getHttpServer())
+      .get('/api/v1/ad-marketplace/saved')
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .expect(200);
+    expect(savedList.body.some((s: { id: string }) => s.id === topAdId)).toBe(true);
+
+    const rateRes = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/ads/${topAdId}/rate`)
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .send({ rating: 5 })
+      .expect(201);
+    expect(rateRes.body.ratingAvg).toBe(5);
+
+    const cmtRes = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/ads/${topAdId}/comments`)
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .send({ text: 'Great Nashik Diwali sale!' })
+      .expect(201);
+    const parentCommentId = cmtRes.body.comment.id as string;
+
+    const replyRes = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/ads/${topAdId}/comments`)
+      .set('Authorization', `Bearer ${advertisers[1].token}`)
+      .send({ text: 'Visiting tomorrow morning!', parentId: parentCommentId })
+      .expect(201);
+    expect(replyRes.body.comment.parentId).toBe(parentCommentId);
+
+    const cmtLike = await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/comments/${parentCommentId}/like`)
+      .set('Authorization', `Bearer ${advertisers[1].token}`)
+      .expect(201);
+    expect(cmtLike.body.liked).toBe(true);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/ad-marketplace/comments/${replyRes.body.comment.id}/report`)
+      .set('Authorization', `Bearer ${advertisers[0].token}`)
+      .send({ reason: 'Spam test' })
+      .expect(201);
+
+    const modRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/marketplace/comments/${replyRes.body.comment.id}/moderate`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ status: 'HIDDEN' })
+      .expect(201);
+    expect(modRes.body.status).toBe('HIDDEN');
+
+    // Admin Config (Page Builder + Form Builder + Top 5 Config) & Analytics Charts & Location Merge
+    const cfgPatch = await request(app.getHttpServer())
+      .patch('/api/v1/admin/marketplace/config')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        pageBuilderJson: { callButtonLabel: 'CALL SHOP NOW', showComments: true },
+      })
+      .expect(200);
+    expect(cfgPatch.body.pageBuilderJson.callButtonLabel).toBe('CALL SHOP NOW');
+
+    const chartsRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/marketplace/analytics-charts')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    expect(chartsRes.body.cityEngagementChart.length).toBeGreaterThanOrEqual(2);
+    expect(chartsRes.body.totals.registeredUsers).toBeGreaterThanOrEqual(150);
+
+    // Location Merge test (create duplicate geo -> merge into nashikGeo)
+    const dupGeo = await prisma.geoLocation.create({
+      data: {
+        level: 'CITY',
+        state: 'Maharashtra',
+        district: 'Nashik',
+        city: 'Nashik Road Dup',
+        normalizedKey: `city:maharashtra:nashik:nashik-dup-${Date.now()}`,
+      },
+    });
+    const mergeRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/marketplace/geo/merge')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ sourceId: dupGeo.id, targetId: nashikGeo!.id })
+      .expect(201);
+    expect(mergeRes.body.mergedInto.id).toBe(nashikGeo!.id);
+  }, 150000);
 });

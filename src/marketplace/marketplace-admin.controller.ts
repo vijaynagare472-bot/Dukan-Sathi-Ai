@@ -18,6 +18,10 @@ import {
   UpdateGeoLocationDto,
   UpdatePaymentGatewayDto,
   UpsertAdCategoryDto,
+  MergeGeoLocationDto,
+  UpdateMarketplaceConfigDto,
+  VerifyAdBadgeDto,
+  ModerateCommentDto,
 } from './marketplace.dto';
 import { MarketplaceService } from './marketplace.service';
 
@@ -65,9 +69,59 @@ export class MarketplaceAdminController {
   transitionAuction(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
-    @Body() body: { action: 'START' | 'PAUSE' | 'RESUME' | 'CLOSE' | 'CANCEL' | 'FINALIZE' },
+    @Body() body: { action: 'START' | 'PAUSE' | 'RESUME' | 'START_PROCESSING' | 'CLOSE' | 'CANCEL' | 'FINALIZE' },
   ) {
     return this.marketplace.adminTransitionAuction(user.userId, id, body.action);
+  }
+
+  @Post('geo/merge')
+  mergeGeo(@CurrentUser() user: AuthenticatedUser, @Body() dto: MergeGeoLocationDto) {
+    return this.marketplace.adminMergeGeoLocations(user.userId, dto);
+  }
+
+  @Get('geo/:id/users')
+  geoUsers(@Param('id') id: string) {
+    return this.marketplace.adminGetLocationUsers(id);
+  }
+
+  @Post('auctions/:id/slots/:slotNumber/block')
+  blockSlot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('slotNumber') slotNumber: string,
+    @Body() body?: { reason?: string },
+  ) {
+    return this.marketplace.adminTemporarilyBlockSlot(user.userId, id, Number(slotNumber), body?.reason);
+  }
+
+  @Post('ads/:id/verify-badge')
+  verifyBadge(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: VerifyAdBadgeDto) {
+    return this.marketplace.adminToggleVerifiedBadge(user.userId, id, dto.verified);
+  }
+
+  @Get('config')
+  getConfig() {
+    return this.marketplace.adminGetMarketplaceConfig();
+  }
+
+  @Patch('config')
+  updateConfig(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateMarketplaceConfigDto) {
+    return this.marketplace.adminUpdateMarketplaceConfig(user.userId, dto);
+  }
+
+  @Get('comments')
+  listComments(@Query('status') status?: string) {
+    return this.marketplace.adminListComments(status);
+  }
+
+  @Post('comments/:id/moderate')
+  moderateComment(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: ModerateCommentDto) {
+    return this.marketplace.adminModerateComment(user.userId, id, dto);
+  }
+
+  @Get('analytics-charts')
+  analyticsCharts() {
+    return this.marketplace.adminGetAnalyticsCharts();
   }
 
   @Post('auctions/:id/slots')

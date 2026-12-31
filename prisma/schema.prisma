@@ -1542,6 +1542,8 @@ model GeoLocation {
   city                   String
   village                String?
   normalizedKey          String   @unique // e.g. city:maharashtra:ahilyanagar:sangamner
+  pinCodesJson           Json     @default("[]")
+  mergedIntoId           String?
   defaultSlotCapacity    Int      @default(50)
   startingBid            Decimal  @default(500) @db.Decimal(12, 2)
   minBidIncrement        Decimal  @default(50) @db.Decimal(12, 2)
@@ -1583,27 +1585,35 @@ model AdPaymentGatewayConfig {
 }
 
 model AdAuction {
-  id                String    @id @default(cuid())
-  title             String
-  geoLocationId     String
-  geoLevel          String    @default("CITY") // STATE | DISTRICT | CITY | VILLAGE
-  normalizedGeoKey  String
-  roundNumber       Int       @default(1)
-  slotCapacity      Int       @default(50)
-  startingBid       Decimal   @db.Decimal(12, 2)
-  minBidIncrement   Decimal   @db.Decimal(12, 2)
-  adDurationDays    Int       @default(30)
-  lifecycleStatus   String    @default("DRAFT") // DRAFT | SCHEDULED | REGISTRATION_OPEN | BIDDING_LIVE | AUCTION_CLOSING | AUCTION_CLOSED | WINNER_VERIFICATION | PAYMENT_VERIFICATION | FINALIZED | CANCELLED
-  startsAt          DateTime
-  endsAt            DateTime
-  paymentDeadlineAt DateTime?
-  paymentRequired   Boolean   @default(true)
-  pausedAt          DateTime?
-  closedAt          DateTime?
-  cancelledReason   String?
-  createdByUserId   String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                          String    @id @default(cuid())
+  title                       String
+  geoLocationId               String
+  geoLevel                    String    @default("CITY") // STATE | DISTRICT | CITY | VILLAGE
+  normalizedGeoKey            String
+  roundNumber                 Int       @default(1)
+  slotCapacity                Int       @default(50)
+  startingBid                 Decimal   @db.Decimal(12, 2)
+  minBidIncrement             Decimal   @db.Decimal(12, 2)
+  adDurationDays              Int       @default(30)
+  lateBidExtensionTriggerSec  Int       @default(120)
+  extensionDurationSec        Int       @default(120)
+  maxExtensions               Int       @default(5)
+  extensionsUsed              Int       @default(0)
+  resultProcessingDurationSec Int       @default(600)
+  resultProcessingEndsAt      DateTime?
+  autoWinnerConfirm           Boolean   @default(false)
+  publicationScheduledAt      DateTime?
+  lifecycleStatus             String    @default("DRAFT") // DRAFT | SCHEDULED | REGISTRATION_OPEN | BIDDING_LIVE | AUCTION_CLOSING | RESULTS_PROCESSING | AUCTION_CLOSED | WINNER_VERIFICATION | PAYMENT_VERIFICATION | FINALIZED | CANCELLED
+  startsAt                    DateTime
+  endsAt                      DateTime
+  paymentDeadlineAt           DateTime?
+  paymentRequired             Boolean   @default(true)
+  pausedAt                    DateTime?
+  closedAt                    DateTime?
+  cancelledReason             String?
+  createdByUserId             String?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
 
   geoLocation  GeoLocation          @relation(fields: [geoLocationId], references: [id])
   ads          MarketplaceAd[]
@@ -1633,22 +1643,36 @@ model MarketplaceAd {
   pinCode                String
   businessName           String
   businessCategory       String
+  businessSubcategory    String    @default("")
   businessDescription    String
   ownerName              String
   businessAddress        String
+  verifiedBadge          Boolean   @default(false)
   logoUrl                String?
   coverImageUrl          String
   bannerImageUrl         String?
   mediaGalleryJson       Json      @default("[]")
   videoUrlsJson          Json      @default("[]")
+  gifUrlsJson            Json      @default("[]")
+  videoThumbnailsJson    Json      @default("[]")
   mobile                 String
   whatsappNumber         String
   email                  String?
   website                String?
   mapLink                String?
+  showCallButton         Boolean   @default(true)
+  showWhatsappButton     Boolean   @default(true)
+  showDirections         Boolean   @default(true)
+  openingTime            String    @default("09:00")
+  closingTime            String    @default("21:00")
+  weeklyHoliday          String    @default("None")
+  isOpenOverride         String    @default("AUTO") // AUTO | OPEN | CLOSED
   title                  String
+  offerTitle             String    @default("")
   offerHeadline          String
   offerDescription       String
+  offerDetailsJson       Json      @default("[]")
+  buyXGetY               String    @default("")
   productDetails         String    @default("")
   originalPrice          Decimal?  @db.Decimal(12, 2)
   offerPrice             Decimal?  @db.Decimal(12, 2)
@@ -1656,6 +1680,8 @@ model MarketplaceAd {
   offerStartsAt          DateTime?
   offerExpiresAt         DateTime?
   termsAndConditions     String?
+  formSchemaVersion      Int       @default(1)
+  customFieldsJson       Json      @default("{}")
   lifecycleStatus        String    @default("DRAFT") // DRAFT | SUBMITTED | IN_AUCTION | WON_PENDING_PAYMENT | PAYMENT_SUBMITTED | PAYMENT_VERIFIED | ADMIN_APPROVED | AD_SCHEDULED | AD_LIVE | AD_REJECTED | AD_PAUSED | AD_SUSPENDED | AD_EXPIRED | OUT_OF_TOP_50
   currentRank            Int?
   highestBidAmount       Decimal?  @db.Decimal(12, 2)
@@ -1675,6 +1701,11 @@ model MarketplaceAd {
   mapClicksCount         Int       @default(0)
   videoViewsCount        Int       @default(0)
   offerInteractionsCount Int       @default(0)
+  likesCount             Int       @default(0)
+  commentsCount          Int       @default(0)
+  savesCount             Int       @default(0)
+  ratingAvg              Decimal   @default(0) @db.Decimal(3, 2)
+  ratingsCount           Int       @default(0)
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
@@ -1685,6 +1716,8 @@ model MarketplaceAd {
   transactions      AdPaymentTransaction[]
   performanceEvents AdPerformanceEvent[]
   reports           AdModerationReport[]
+  interactions      AdSocialInteraction[]
+  comments          AdComment[]
 
   @@index([normalizedGeoKey, lifecycleStatus, currentRank])
   @@index([auctionId, currentRank])
@@ -1903,4 +1936,72 @@ model AdBusinessCategory {
 
   @@unique([kind, nameEn])
   @@map("ad_business_categories")
+}
+
+model AdSocialInteraction {
+  id            String   @id @default(cuid())
+  adId          String
+  userId        String
+  userName      String   @default("")
+  userAvatarUrl String?
+  liked         Boolean  @default(false)
+  saved         Boolean  @default(false)
+  rating        Int?
+  reviewText    String?
+  status        String   @default("ACTIVE") // ACTIVE | HIDDEN
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  ad MarketplaceAd @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@unique([adId, userId])
+  @@index([userId, saved])
+  @@index([adId, liked])
+  @@map("ad_social_interactions")
+}
+
+model AdComment {
+  id             String   @id @default(cuid())
+  adId           String
+  userId         String
+  userName       String   @default("")
+  userAvatarUrl  String?
+  parentId       String?
+  text           String
+  likesCount     Int      @default(0)
+  status         String   @default("ACTIVE") // ACTIVE | REPORTED | HIDDEN | DELETED
+  reportedReason String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  ad    MarketplaceAd   @relation(fields: [adId], references: [id], onDelete: Cascade)
+  likes AdCommentLike[]
+
+  @@index([adId, status, createdAt])
+  @@index([parentId])
+  @@map("ad_comments")
+}
+
+model AdCommentLike {
+  id        String   @id @default(cuid())
+  commentId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  comment AdComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@map("ad_comment_likes")
+}
+
+model AdMarketplaceConfig {
+  id              String   @id @default("default")
+  pageBuilderJson Json     @default("{}")
+  formSchemaJson  Json     @default("{}")
+  top5ConfigJson  Json     @default("{}")
+  schemaVersion   Int      @default(1)
+  updatedByUserId String?
+  updatedAt       DateTime @updatedAt
+
+  @@map("ad_marketplace_configs")
 }

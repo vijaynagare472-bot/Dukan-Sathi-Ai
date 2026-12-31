@@ -26,6 +26,22 @@ export class CreateBusinessDto {
 
   @IsOptional()
   @IsString()
+  stateName?: string;
+
+  @IsOptional()
+  @IsString()
+  districtName?: string;
+
+  @IsOptional()
+  @IsString()
+  villageName?: string;
+
+  @IsOptional()
+  @IsString()
+  geoLocationId?: string;
+
+  @IsOptional()
+  @IsString()
   city?: string;
 
   @IsOptional()

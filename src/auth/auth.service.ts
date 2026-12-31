@@ -156,10 +156,26 @@ export class AuthService {
 
     const composedAddress =
       dto.address?.trim() ||
-      [dto.city?.trim(), dto.pinCode?.trim()].filter(Boolean).join(' - ') ||
+      [dto.city?.trim(), dto.districtName?.trim(), dto.stateName?.trim(), dto.pinCode?.trim()].filter(Boolean).join(', ') ||
       undefined;
 
     const business = await this.prisma.$transaction(async (tx) => {
+      let resolvedGeoId = dto.geoLocationId?.trim() || undefined;
+      if (!resolvedGeoId && dto.city?.trim()) {
+        const cleanCity = dto.city.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        const geo = await tx.geoLocation.findFirst({
+          where: {
+            level: 'CITY',
+            isActive: true,
+            OR: [
+              { normalizedKey: { endsWith: `:${cleanCity}` } },
+              { city: { equals: dto.city.trim(), mode: 'insensitive' } },
+            ],
+          },
+        });
+        if (geo) resolvedGeoId = geo.id;
+      }
+
       const created = await tx.business.create({
         data: {
           name: dto.name.trim(),
@@ -169,6 +185,10 @@ export class AuthService {
           middleName: dto.middleName?.trim() || user.middleName,
           lastName: dto.lastName?.trim() || user.lastName,
           ownerMobile: dto.ownerMobile?.trim() || user.phone,
+          stateName: dto.stateName?.trim(),
+          districtName: dto.districtName?.trim(),
+          villageName: dto.villageName?.trim(),
+          geoLocationId: resolvedGeoId,
           city: dto.city?.trim(),
           pinCode: dto.pinCode?.trim(),
           address: composedAddress,

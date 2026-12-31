@@ -52,8 +52,10 @@ export class SuperAdminGuard implements CanActivate {
         accepted = ['ad_payments:write', 'finance:write'];
       } else if (path.includes('notifications') && write) {
         accepted = ['notifications:publish', 'notifications:approve'];
-      } else if ((path.includes('/ads/') || path.includes('/reports/')) && write) {
+      } else if ((path.includes('/ads/') || path.includes('/reports/') || path.includes('/comments/') || path.includes('/reviews/')) && write) {
         accepted = ['ads:moderate', 'auctions:write'];
+      } else if (path.includes('/config') && write) {
+        accepted = ['ui_builder:write', 'ads:moderate'];
       } else if (write) {
         accepted = ['auctions:write', 'ads:moderate'];
       } else {

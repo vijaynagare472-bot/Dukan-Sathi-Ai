@@ -7,9 +7,12 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import {
   AdMediaUploadDto,
+  CreateAdCommentDto,
   CreateMarketplaceAdDto,
   InitAdPaymentDto,
   PlaceBidDto,
+  RateAdDto,
+  ReportAdCommentDto,
   ReportAdDto,
   RequestAdRefundDto,
   SubmitSlotRequestDto,
@@ -49,6 +52,39 @@ export class MarketplacePublicController {
   @Get('ads/:adId')
   publicAdDetails(@Param('adId') adId: string) {
     return this.marketplace.getPublicAdDetails(adId);
+  }
+
+  @Get('feed')
+  publicCityFeed(
+    @Query('geoLocationId') geoLocationId?: string,
+    @Query('city') city?: string,
+    @Query('state') state?: string,
+    @Query('district') district?: string,
+    @Query('village') village?: string,
+    @Query('auctionId') auctionId?: string,
+  ) {
+    return this.marketplace.getCityFeed50({
+      geoLocationId,
+      city,
+      state,
+      district,
+      village,
+      auctionId,
+    });
+  }
+
+  @Get('ads/:adId/comments')
+  publicAdComments(
+    @Param('adId') adId: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.marketplace.listAdComments(adId, limit ? Number(limit) : 30, offset ? Number(offset) : 0);
+  }
+
+  @Get('config')
+  publicBuilderConfig() {
+    return this.marketplace.adminGetMarketplaceConfig();
   }
 
   @Post('events')
@@ -160,5 +196,71 @@ export class MarketplaceController {
   @Roles('OWNER', 'MANAGER')
   requestRefund(@CurrentUser() user: AuthenticatedUser, @Body() dto: RequestAdRefundDto) {
     return this.marketplace.requestRefund(user, dto);
+  }
+
+  @Get('ads/:adId/detail')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  authAdDetail(@CurrentUser() user: AuthenticatedUser, @Param('adId') adId: string) {
+    return this.marketplace.getPublicAdDetails(adId, user.userId);
+  }
+
+  @Post('ads/:adId/like')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  likeAd(@CurrentUser() user: AuthenticatedUser, @Param('adId') adId: string) {
+    return this.marketplace.toggleAdLike(user, adId);
+  }
+
+  @Post('ads/:adId/save')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  saveAd(@CurrentUser() user: AuthenticatedUser, @Param('adId') adId: string) {
+    return this.marketplace.toggleAdSave(user, adId);
+  }
+
+  @Get('saved')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  mySavedAds(@CurrentUser() user: AuthenticatedUser) {
+    return this.marketplace.getMySavedAds(user);
+  }
+
+  @Post('ads/:adId/rate')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  rateAd(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('adId') adId: string,
+    @Body() dto: RateAdDto,
+  ) {
+    return this.marketplace.rateAd(user, adId, dto);
+  }
+
+  @Post('ads/:adId/comments')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  createComment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('adId') adId: string,
+    @Body() dto: CreateAdCommentDto,
+  ) {
+    return this.marketplace.createAdComment(user, adId, dto);
+  }
+
+  @Post('comments/:commentId/like')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  likeComment(@CurrentUser() user: AuthenticatedUser, @Param('commentId') commentId: string) {
+    return this.marketplace.toggleCommentLike(user, commentId);
+  }
+
+  @Post('comments/:commentId/delete')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  deleteComment(@CurrentUser() user: AuthenticatedUser, @Param('commentId') commentId: string) {
+    return this.marketplace.deleteOwnComment(user, commentId);
+  }
+
+  @Post('comments/:commentId/report')
+  @Roles('OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT')
+  reportComment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('commentId') commentId: string,
+    @Body() dto: ReportAdCommentDto,
+  ) {
+    return this.marketplace.reportComment(user, commentId, dto);
   }
 }

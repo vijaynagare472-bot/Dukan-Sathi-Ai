@@ -48,6 +48,22 @@ export class UpdateBusinessProfileDto {
 
   @IsOptional()
   @IsString()
+  stateName?: string;
+
+  @IsOptional()
+  @IsString()
+  districtName?: string;
+
+  @IsOptional()
+  @IsString()
+  villageName?: string;
+
+  @IsOptional()
+  @IsString()
+  geoLocationId?: string;
+
+  @IsOptional()
+  @IsString()
   city?: string;
 
   @IsOptional()
@@ -121,10 +137,26 @@ export class BusinessesService {
   async updateProfile(actor: AuthenticatedUser, dto: UpdateBusinessProfileDto) {
     const { language, billLook, ...bizFields } = dto;
     const updated = await this.prisma.$transaction(async (tx) => {
+      let resolvedGeoId = dto.geoLocationId?.trim() || undefined;
+      if (!resolvedGeoId && dto.city?.trim()) {
+        const cleanCity = dto.city.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        const geo = await tx.geoLocation.findFirst({
+          where: {
+            level: 'CITY',
+            isActive: true,
+            OR: [
+              { normalizedKey: { endsWith: `:${cleanCity}` } },
+              { city: { equals: dto.city.trim(), mode: 'insensitive' } },
+            ],
+          },
+        });
+        if (geo) resolvedGeoId = geo.id;
+      }
       const biz = await tx.business.update({
         where: { id: actor.businessId },
         data: {
           ...bizFields,
+          ...(resolvedGeoId !== undefined ? { geoLocationId: resolvedGeoId } : {}),
           ...(dto.gstin !== undefined ? { gstin: dto.gstin.trim().toUpperCase() } : {}),
         },
       });
@@ -310,6 +342,13 @@ export class BusinessesController {
   @UseGuards(BusinessContextGuard, RolesGuard)
   @Roles('OWNER', 'MANAGER')
   updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateBusinessProfileDto) {
+    return this.businesses.updateProfile(user, dto);
+  }
+
+  @Patch('profile')
+  @UseGuards(BusinessContextGuard, RolesGuard)
+  @Roles('OWNER', 'MANAGER')
+  patchProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateBusinessProfileDto) {
     return this.businesses.updateProfile(user, dto);
   }
 

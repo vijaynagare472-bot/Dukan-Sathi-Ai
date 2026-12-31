@@ -58,6 +58,10 @@ export class CreateGeoLocationDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  pinCodes?: string[];
 }
 
 export class UpdateGeoLocationDto {
@@ -84,6 +88,18 @@ export class UpdateGeoLocationDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  pinCodes?: string[];
+}
+
+export class MergeGeoLocationDto {
+  @IsString()
+  sourceId: string;
+
+  @IsString()
+  targetId: string;
 }
 
 export class CreateAuctionDto {
@@ -131,6 +147,38 @@ export class CreateAuctionDto {
   @IsOptional()
   @IsEnum(['DRAFT', 'SCHEDULED', 'REGISTRATION_OPEN', 'BIDDING_LIVE'])
   lifecycleStatus?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1800)
+  lateBidExtensionTriggerSec?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(1800)
+  extensionDurationSec?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  maxExtensions?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(7200)
+  resultProcessingDurationSec?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  autoWinnerConfirm?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  publicationScheduledAt?: string;
 }
 
 export class UpdateAuctionDto {
@@ -173,6 +221,38 @@ export class UpdateAuctionDto {
   @IsOptional()
   @IsString()
   cancelledReason?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1800)
+  lateBidExtensionTriggerSec?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(1800)
+  extensionDurationSec?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  maxExtensions?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(7200)
+  resultProcessingDurationSec?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  autoWinnerConfirm?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  publicationScheduledAt?: string;
 }
 
 export class AddAuctionSlotsDto {
@@ -316,6 +396,70 @@ export class CreateMarketplaceAdDto {
   @IsOptional()
   @IsString()
   termsAndConditions?: string;
+
+  @IsOptional()
+  @IsString()
+  businessSubcategory?: string;
+
+  @IsOptional()
+  @IsArray()
+  gifUrls?: string[];
+
+  @IsOptional()
+  @IsArray()
+  videoThumbnails?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  showCallButton?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showWhatsappButton?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showDirections?: boolean;
+
+  @IsOptional()
+  @IsString()
+  openingTime?: string;
+
+  @IsOptional()
+  @IsString()
+  closingTime?: string;
+
+  @IsOptional()
+  @IsString()
+  weeklyHoliday?: string;
+
+  @IsOptional()
+  @IsEnum(['AUTO', 'OPEN', 'CLOSED'])
+  isOpenOverride?: string;
+
+  @IsOptional()
+  @IsString()
+  offerTitle?: string;
+
+  @IsOptional()
+  @IsArray()
+  offerDetails?: string[];
+
+  @IsOptional()
+  @IsString()
+  buyXGetY?: string;
+
+  @IsOptional()
+  @IsInt()
+  formSchemaVersion?: number;
+
+  @IsOptional()
+  @IsObject()
+  customFields?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  saveAsDraft?: boolean;
 }
 
 export class PlaceBidDto {
@@ -702,4 +846,55 @@ export class SimulateDuplicateConflictDto {
 
   @IsString()
   secondAdId: string;
+}
+
+export class RateAdDto {
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating: number;
+
+  @IsOptional()
+  @IsString()
+  reviewText?: string;
+}
+
+export class CreateAdCommentDto {
+  @IsString()
+  @MinLength(1)
+  text: string;
+
+  @IsOptional()
+  @IsString()
+  parentId?: string;
+}
+
+export class ReportAdCommentDto {
+  @IsString()
+  @MinLength(3)
+  reason: string;
+}
+
+export class UpdateMarketplaceConfigDto {
+  @IsOptional()
+  @IsObject()
+  pageBuilderJson?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  formSchemaJson?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  top5ConfigJson?: Record<string, unknown>;
+}
+
+export class VerifyAdBadgeDto {
+  @IsBoolean()
+  verified: boolean;
+}
+
+export class ModerateCommentDto {
+  @IsEnum(['ACTIVE', 'HIDDEN', 'DELETED'])
+  status: string;
 }
