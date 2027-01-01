@@ -432,7 +432,7 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                 <option value="">Duplicate Source Location...</option>
                 {geoData.locations.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.city} ({g.state} • {g.normalizedKey})
+                    [{g.level}] {g.city}{g.village ? ` (${g.village})` : ''} — {g.district}, {g.state}
                   </option>
                 ))}
               </select>
@@ -441,7 +441,7 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                 <option value="">Canonical Target Location...</option>
                 {geoData.locations.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.city} ({g.state} • {g.normalizedKey})
+                    [{g.level}] {g.city}{g.village ? ` (${g.village})` : ''} — {g.district}, {g.state}
                   </option>
                 ))}
               </select>
@@ -502,7 +502,7 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                 <option value="">Select City Target...</option>
                 {geoData.locations.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.city} ({g.state} • {g.normalizedKey})
+                    [{g.level}] {g.city}{g.village ? ` (${g.village})` : ''} — {g.district}, {g.state}
                   </option>
                 ))}
               </select>
@@ -1413,7 +1413,7 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
           </div>
 
           <div className="card">
-            <h3 className="section-title">17 Marketplace Notification Templates & Cooldowns ({notifData.rules.length})</h3>
+            <h3 className="section-title">Marketplace Notification Templates & Cooldowns ({notifData.rules.length})</h3>
             <table className="table">
               <thead>
                 <tr>
@@ -1558,6 +1558,22 @@ export function MarketplaceAdminTab({ token, onToast, onConfirm }: Props) {
                 )}
               </div>
             ))}
+          </div>
+
+          <div className="card">
+            <h3 className="section-title">Marketplace Audit Logs ({moreData.auditLogs?.length ?? 0})</h3>
+            {(moreData.auditLogs ?? []).length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--muted)' }}>No marketplace audit logs recorded yet.</div>
+            ) : (
+              <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+                {(moreData.auditLogs ?? []).slice(0, 30).map((log: Rec) => (
+                  <div key={log.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                    <strong>{log.action}</strong> • {log.entityType} <code>{log.entityId}</code> —{' '}
+                    <span style={{ color: 'var(--muted)' }}>{new Date(log.createdAt).toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

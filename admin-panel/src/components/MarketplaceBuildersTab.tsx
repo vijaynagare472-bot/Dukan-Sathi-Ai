@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Award, CheckCircle2, Crown, EyeOff, LayoutTemplate, MessageSquare, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 
 type Rec = Record<string, any>;
@@ -18,6 +18,12 @@ export function MarketplaceBuildersTab({ mode, token, config, top5Monitor, comme
   const [pageCfg, setPageCfg] = useState<Rec>(() => ({ ...(config?.pageBuilderJson ?? {}) }));
   const [formCfg, setFormCfg] = useState<Rec>(() => ({ ...(config?.formSchemaJson ?? {}) }));
   const [top5Cfg, setTop5Cfg] = useState<Rec>(() => ({ ...(config?.top5ConfigJson ?? {}) }));
+
+  useEffect(() => {
+    if (config?.pageBuilderJson) setPageCfg({ ...(config.pageBuilderJson ?? {}) });
+    if (config?.formSchemaJson) setFormCfg({ ...(config.formSchemaJson ?? {}) });
+    if (config?.top5ConfigJson) setTop5Cfg({ ...(config.top5ConfigJson ?? {}) });
+  }, [config]);
   const [newField, setNewField] = useState({
     key: '',
     label: '',
